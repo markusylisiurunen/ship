@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/hetznercloud/hcloud-go/v2/hcloud"
-	"github.com/markusylisiurunen/ship/internal/constant"
 	"github.com/urfave/cli/v3"
 	"golang.org/x/crypto/ssh"
 )
@@ -51,35 +49,9 @@ func (a *MachineUpAction) init(ctx context.Context, cmd *cli.Command) (cleanup f
 		return
 	}
 
-	sshPrivateKey := cmd.String("ssh-private-key")
-	if sshPrivateKey == "" {
-		initErr = fmt.Errorf("ssh private key is required")
-		return
-	}
-	privateKey, err := os.ReadFile(sshPrivateKey)
+	a.ssh, err = dialDeploySSH(server.PublicNet.IPv4.IP.String(), cmd.String("ssh-private-key"))
 	if err != nil {
-		initErr = fmt.Errorf("read ssh private key %q: %w", sshPrivateKey, err)
-		return
-	}
-	signer, err := ssh.ParsePrivateKey(privateKey)
-	if err != nil {
-		initErr = fmt.Errorf("parse ssh private key: %w", err)
-		return
-	}
-	if client, err := ssh.Dial(
-		"tcp",
-		fmt.Sprintf("%s:%d", server.PublicNet.IPv4.IP.String(), constant.SSH.Port),
-		&ssh.ClientConfig{
-			Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
-			HostKeyCallback: ssh.InsecureIgnoreHostKey(),
-			Timeout:         10 * time.Second,
-			User:            "deploy",
-		},
-	); err != nil {
 		initErr = fmt.Errorf("connect to server %q over ssh: %w", serverName, err)
-		return
-	} else {
-		a.ssh = client
 	}
 
 	return

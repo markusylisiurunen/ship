@@ -68,15 +68,21 @@ def build(release):
 def create(release):
     config = release['config']
     net = network(config)
-    # An explicit host port stays fixed across Docker restarts.
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        release['port'] = sock.getsockname()[1]
     args = ['create', '--pull=never', '--init', '--name', release['name'], '--network', net,
             '--add-host', 'host.docker.internal:host-gateway', '--env-file', 'env',
             '--security-opt', 'no-new-privileges', '--log-driver', 'local',
             '--log-opt', 'max-size=10m', '--log-opt', 'max-file=3',
-            '-p', f'127.0.0.1:{release["port"]}:{config["Port"]}']
+            '--stop-timeout', str(config['StopSeconds'])]
+    if config['Domain'] or config['Check']['HTTP']:
+        # Caddy needs a stable loopback address across Docker restarts.
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1', 0))
+            release['port'] = sock.getsockname()[1]
+        args += ['-p', f'127.0.0.1:{release["port"]}:{config["Port"]}']
+    if config['Memory']:
+        args += ['--memory', config['Memory']]
+    if config['CPUs']:
+        args += ['--cpus', str(config['CPUs'])]
     if config['Data']:
         args += ['--mount', f'type=volume,source=ship-{config["App"]},target={config["Data"]}']
     release['id'] = docker(*args, release['image'])
@@ -100,11 +106,19 @@ def undo(app, state, apps):
     pending = state['pending']
     remove(pending)
     old = state.get('current')
-    if old and not state.get('stopped'):
-        if pending.get('stopping'):
-            # The replacement cannot have started before stopped was persisted.
+    if pending.get('stopping') or pending.get('restart'):
+        # Only the transition that stopped a running release may restart it.
+        try:
             docker('start', old['id'])
             routes.wait_ready(old)
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            # A broken fallback must not pin the entire server in recovery.
+            print(f'Could not restore the old release: {error}')
+            docker('stop', old['id'])
+            state['stopped'] = True
+        else:
+            state.pop('stopped', None)
+    if old and not state.get('stopped'):
         if docker('inspect', '-f', '{{.Name}}', old['id']) != '/' + app:
             docker('rename', old['id'], app)
     if 'id' in pending:
@@ -139,17 +153,18 @@ def activate(app, state, following):
     old, candidate = state.get('current'), state['pending']
     config = candidate['config']
     create(candidate)
-    exclusive = old and old['config']['Data'] and config['Data'] and not state.get('stopped')
-    if exclusive:
-        print('Stopping the old release for exclusive data access…')
+    exclusive = config['Deploy'] == 'exclusive' or (old and old['config']['Deploy'] == 'exclusive')
+    if old and exclusive and not state.get('stopped'):
+        print('Stopping the old release for exclusive deployment…')
         candidate['stopping'] = True
         save(app, state)
         docker('stop', old['id'])
         del candidate['stopping']
         state['stopped'] = True
+        candidate['restart'] = config['Rollback'] == 'auto'
     save(app, state)
     docker('start', candidate['id'])
-    print(f'Checking {config["Health"]}…')
+    print('Checking readiness…')
     routes.wait_ready(candidate)
 
     # The Docker name is also the private DNS entry. Only give it to a ready app.
@@ -161,7 +176,9 @@ def activate(app, state, following):
         print('Verifying HTTPS…')
         routes.wait_ready(candidate, public=True)
     docker('update', '--restart', 'unless-stopped', candidate['id'])
-    committed = {'current': candidate, 'previous': old, 'retiring': bool(old)}
+    current = candidate.copy()
+    current.pop('restart', None)
+    committed = {'current': current, 'previous': old, 'retiring': bool(old)}
     save(app, committed)
     return committed
 
@@ -205,5 +222,5 @@ def deploy(req, apps):
         retire(app, committed)
     config = candidate['config']
     location = ('https://' + config['Domain'] + config['Path'] if config['Domain']
-                else f'http://{app}:{config["Port"]} (private)')
+                else f'{app} (private)')
     print(f'Live at {location}')

@@ -21,10 +21,10 @@ def sites_for(releases):
 
     for domain, routes in sites.items():
         for path, (name, _) in routes.items():
-            check = path + releases[name]['config']['Health'].lower()
+            check = path + releases[name]['config']['Verify'].lower()
             for other in routes:
                 if len(other) > len(path) and (check == other or check.startswith(other + '/')):
-                    raise ValueError(f'{domain}{check} health check for {name} would reach {routes[other][0]}')
+                    raise ValueError(f'{domain}{check} HTTPS check for {name} would reach {routes[other][0]}')
     return sites
 
 
@@ -64,6 +64,13 @@ def apply(releases, force=False):
 
 def probe(release, public=False):
     config = release['config']
+    if not public and config['Check']['Command']:
+        try:
+            result = subprocess.run(['docker', 'exec', release['id'], *config['Check']['Command']],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+        except subprocess.TimeoutExpired:
+            return 'command timed out'
+        return 'ready' if result.returncode == 0 else f'command exited {result.returncode}'
     domain = config['Domain']
     args = ['curl', '--noproxy', '*', '-s', '--max-time', '3', '-o', '/dev/null', '-w', '%{http_code}']
     if public:
@@ -72,14 +79,17 @@ def probe(release, public=False):
     else:
         args += ['-H', 'Host: ' + (domain or config['App'])]
         url = f'http://127.0.0.1:{release["port"]}'
-    result = subprocess.run([*args, url + config['Health']], capture_output=True, text=True)
-    return result.stdout if result.returncode == 0 else 'unreachable'
+    path = config['Verify'] if public else config['Check']['HTTP']
+    result = subprocess.run([*args, url + path], capture_output=True, text=True)
+    if result.returncode:
+        return 'unreachable'
+    return 'ready' if result.stdout.startswith('2') else f'HTTP {result.stdout}'
 
 
 def check(release, public, deadline):
     while True:
         status = probe(release, public)
-        if status.startswith('2') or time.monotonic() >= deadline:
+        if status == 'ready' or time.monotonic() >= deadline:
             return status
         time.sleep(1)
 
@@ -87,8 +97,8 @@ def check(release, public, deadline):
 def wait_ready(release, public=False):
     timeout = 90 if public else 30
     status = check(release, public, time.monotonic() + timeout)
-    if status.startswith('2'):
+    if status == 'ready':
         return
     if public:
         raise RuntimeError(f'HTTPS check failed ({status}). Check DNS, ports 80/443 and journalctl -u caddy')
-    raise RuntimeError(f'GET {release["config"]["Health"]} failed after {timeout}s ({status})')
+    raise RuntimeError(f'readiness check failed after {timeout}s ({status})')

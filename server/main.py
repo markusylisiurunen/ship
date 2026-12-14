@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+import jobs
 import release
 import routes
 from release import ROOT, docker
@@ -46,14 +47,16 @@ def status(apps, app, warming=False):
             if state.get('stopped'):
                 health = 'stopped'
             else:
-                code = routes.check(current, bool(config['Domain']), deadline)
-                health = 'healthy' if code.startswith('2') else f'unhealthy ({code})'
+                code = routes.check(current, False, deadline)
+                if code == 'ready' and config['Domain']:
+                    code = routes.check(current, True, deadline)
+                health = 'healthy' if code == 'ready' else f'unhealthy ({code})'
             healthy &= health == 'healthy'
             details.extend([current['revision'][:8], health])
             if config['Domain']:
                 details.append(config['Domain'] + config['Path'])
             if config['Network']:
-                details.append(f'{config["Network"]} → {name}:{config["Port"]}')
+                details.append(f'{config["Network"]} → {name}')
         if state.get('pending') or state.get('retiring'):
             if not busy():
                 details.append('interrupted. Retry deploy to recover')
@@ -65,10 +68,25 @@ def status(apps, app, warming=False):
         elif state.get('failed'):
             details.append('last deploy failed: ' + state['failed'][:8])
         print(name, *details, sep='  ')
+        if current:
+            for job in current['config']['Jobs']:
+                record = jobs.history(name, job['Name'])
+                print(f'  {job["Name"]}: {record.get("status", "never run")} · started {stamp(record.get("started"))}'
+                      f' · last success {stamp(record.get("success"))}')
     return 0 if healthy else 1
 
 
+def stamp(timestamp):
+    return time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(timestamp)) if timestamp else 'never'
+
+
 def logs(req, state):
+    if req['Job']:
+        path = ROOT / req['App'] / 'jobs' / req['Job'] / 'output'
+        if not path.exists():
+            raise ValueError('no output recorded for that job')
+        subprocess.run(['tail', '-n', '100', path], check=True)
+        return
     if req['Failed']:
         path = ROOT / req['App'] / 'failed.log'
         if not path.exists():
@@ -112,6 +130,7 @@ def mutate(req):
             raise RuntimeError('another Ship operation is running. Check ship status and retry') from None
         if Path('/run/ship-reboot').exists():
             raise RuntimeError('reboot scheduled. Retry after the server restarts')
+        jobs.recover_all()
         apps = release.states()
         for name, state in apps.items():
             if state.get('pending'):
@@ -127,6 +146,8 @@ def mutate(req):
             release.atomic_write(folder / req['Key'], Path('input').read_bytes())
             print(f'Saved for {req["App"]}. Takes effect on the next deploy.')
             return
+        if req['Action'] == 'deploy' and req['Config']['Jobs']:
+            jobs.install()
         release.deploy(req, apps)
 
 
@@ -156,9 +177,13 @@ def main():
     if not (ROOT.parent / 'ready').exists():
         shutil.rmtree(WORK)
         raise ValueError('run ship setup first')
-    if action in ('deploy', 'rollback', 'maintain'):
+    if action in ('deploy', 'rollback', 'maintain', 'run'):
         if len(sys.argv) == 1:
             return run_job()
+        if action == 'run':
+            jobs.run(req['App'], req['Job'])
+            print(f'{req["Job"]} completed')
+            return
         return mutate(req)
     try:
         if action == 'status':

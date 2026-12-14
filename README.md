@@ -1,13 +1,13 @@
 # Ship
 
-Deploy HTTP apps from Git to one Ubuntu VPS. Each app has a Dockerfile and a `ship.toml`. Ship builds on the server, checks the new release and puts it behind Caddy with automatic HTTPS.
+Deploy apps from Git to one Ubuntu VPS. Each app has a Dockerfile and a `ship.toml`. Ship builds on the server and checks the new release. Give it a domain and Caddy serves it over HTTPS.
 
 ```console
 $ ship deploy
 notes → box  7c1ad42f
 Building on the server…
 Built in 3.2s
-Checking /…
+Checking readiness…
 Verifying HTTPS…
 Live at https://notes.example.com
 ```
@@ -41,7 +41,9 @@ CMD ["httpd", "-f", "-p", "8080", "-h", "/www"]
 
 Run `ship deploy` after committing both files. Ship sends that directory from the current Git commit, including in a monorepo. It rejects uncommitted changes there. A push is optional. Only tracked files in the Git archive are available to the build. Don't commit secrets. The Dockerfile can use `ARG VERSION` for the commit SHA.
 
-The app must listen on `0.0.0.0:8080` and respond to `GET /` with a 2xx status within 30 seconds. Set `port = 3000` or `health = "/ready"` to change those defaults. Choose a safe readiness check that verifies the dependencies you need before serving traffic. Ship also checks the HTTPS route directly at the origin, bypassing upstream DNS and proxies.
+By default Ship waits up to 30 seconds for `GET /` on port 8080 to return 2xx. Listen on `0.0.0.0`. Change the port with `port = 3000`. To check readiness, set `check = { http = "/ready" }` or run a command inside the container with `check = { command = ["/app/ready"] }`. Exit zero when ready. Checks run repeatedly, including during `ship status`. Keep them safe to repeat and fast: Ship waits three seconds per attempt. A timed-out Docker client doesn't necessarily stop the command inside the container.
+
+For public apps, Ship separately checks HTTPS at the origin after routing traffic, bypassing upstream DNS and proxies. Set `verify = "/live"` to check a different path than `/`. Both paths are relative to the app's route prefix. Use a URL that returns 2xx without authentication or redirects. A command check works with a public domain too.
 
 The app name identifies the deployment on this server. Use a unique lowercase DNS label of 2–63 characters. Deploying the same name replaces that app. Reserve those Docker container names and the `ship/` image namespace for Ship. Deleting the local file doesn't delete an app or its data.
 
@@ -55,23 +57,69 @@ server = "box"
 domain = "example.com"
 path = "/api"
 network = "notes"
-health = "/ready"
+check = { http = "/ready" }
+verify = "/ready"
 secrets = ["SIGNING_KEY"]
 ```
 
 - **Browser:** `/api/notes` goes to the API as `/notes`. Other paths go to the frontend. The most specific path prefix wins. Each app deploys independently.
-- **Server:** apps with `network = "notes"` share the Docker network `ship-notes`. They call `http://notes-api:8080/notes` directly using the app's listening port. Omit `domain` for a private HTTP service. Use application authentication and group only apps that trust each other. Private callers should reconnect and resolve the name again when a release changes.
-- **Other services:** you can attach a separately managed database to `ship-notes` without publishing a host port. Ship creates the network if absent. For a service on the host, `host.docker.internal` maps to the Docker host gateway. The service must listen on a reachable address and the firewall must allow the intended network. Docker-published ports can bypass UFW. Ship publishes its own app ports only on loopback.
+- **Server:** apps with `network = "notes"` share the Docker network `ship-notes`. They call `http://notes-api:8080/notes` directly using the app's listening port. Omit `domain` for a private service. Omit both `domain` and `network` for an isolated worker. Use application authentication and group only apps that trust each other. Private callers should reconnect and resolve the name again when a release changes.
+- **Other services:** you can also attach a separately managed database to `ship-notes` without publishing a host port. Ship creates the network if absent. For a service on the host, `host.docker.internal` maps to the Docker host gateway. The service must listen on a reachable address and the firewall must allow the intended network. Docker-published ports can bypass UFW. Ship publishes its own app ports only on loopback.
 
-## Secrets and persistent data
+## Secrets
 
 Run `ship secret set SIGNING_KEY` from the app directory. Enter a single line at the hidden prompt or pipe it on stdin. Ship checks for missing keys before building. It passes only declared secrets to the app as environment variables on the next deploy or rollback. The server stores them in root-only files. Administrators and anyone with Docker access can read them. Keep originals elsewhere.
 
-By default, the old and new processes overlap during a deploy. Ship routes traffic to the new process after its readiness check. A build or readiness failure leaves the live release in place. If two versions cannot safely share an external database, plan compatible migrations before deployment.
+## Deploy a private service
 
-For files that must persist, set `data = "/data"`. Ship mounts the app's named Docker volume (for example `ship-notes`) there. Make the directory writable by the runtime user in your image. When both releases use that volume, Ship stops the old process before starting the new one. Expect a short outage. If startup fails, the app stays stopped because the new code may have changed the data.
+For example, build a database image from `postgres:18` and connect from another app on the same network at `notes-db:5432`:
 
-**Back up data off the server and test restores.** Ship does not manage backups, database migrations or background jobs. Rollback changes code, never data.
+```toml
+app = "notes-db"
+server = "box"
+network = "notes"
+secrets = ["POSTGRES_PASSWORD"]
+check = { command = ["pg_isready", "-h", "127.0.0.1"] }
+data = "/var/lib/postgresql"
+deploy = "exclusive"
+stop = "1m"
+memory = "1g"
+cpus = 2
+```
+
+A private service with a command check needs no HTTP listener or host port. `memory` and `cpus` limit the running container, including jobs. Both are optional. `data` mounts the app's named Docker volume (`ship-notes-db` here). Make the directory writable by your runtime user. Back up data off the server and test restores.
+
+## Replace a release
+
+Ship builds before stopping anything. Choose a strategy explicitly if you set `data`:
+
+- `deploy = "overlap"` (default without `data`): start the candidate alongside the current release. Switch traffic after readiness and retire the old container after verification. Both versions must be safe to run together, including against shared files and external databases.
+- `deploy = "exclusive"`: stop the old container before starting the candidate. Expect a short outage. Use this for a single writer, even if its data lives elsewhere. If either release requires exclusive access, the transition is exclusive.
+
+After an exclusive start fails, Ship leaves the app stopped. Check data compatibility before `ship rollback` starts the last good image. Set `rollback = "auto"` on an exclusive release **only if the old code can safely run after the candidate has started**. Ship then removes the failed candidate and restarts the old container. The default is `"manual"`. Neither mode reverses data changes. Ship doesn't manage migrations.
+
+`stop` controls how long Docker waits after sending the image's stop signal before killing the process. The default is `"10s"`. Set `stop = "infinite"` to let a process finish without a forced deadline. The stopping container's own setting applies, including during rollback. An unresponsive process can block changes on the server indefinitely. Host shutdown and daemon restarts have their own limits.
+
+## Schedule commands
+
+Add this to the database example after all top-level settings. Include the backup program and its dependencies in the image and declare the credentials it needs in `secrets`.
+
+```toml
+[[jobs]]
+name = "backup"
+every = "30m"
+command = ["/app/backup", "--upload"]
+```
+
+Ship runs the argument list directly with `docker exec` in the active container. The command can access the app's files and environment. Have it create a consistent snapshot, upload it to your storage provider and exit nonzero on failure. Never put secrets in command arguments or output.
+
+A systemd timer checks once a minute. Jobs are due on the first tick and then at whole-minute intervals from the last start, including manual runs. Missed intervals coalesce into one run. A job never starts twice concurrently. Different jobs may run together. During a deployment or maintenance, due jobs wait for the next tick. While jobs run, server changes fail fast so you can retry after they finish. Deploy and rollback use the jobs declared by the active release.
+
+```sh
+ship run backup          # run now and wait for the result
+ship logs --job backup   # last 100 lines from the latest run (up to 64 KiB)
+ship status              # includes last start, outcome and last success per job
+```
 
 ## Operate and recover
 
@@ -85,7 +133,7 @@ ship maintain box         # package upgrades, old Ship image cleanup and app che
 ship maintain box --reboot
 ```
 
-Ship serializes changes on the server. Once a deploy starts its systemd job it survives an SSH disconnect. Check `ship status box` before retrying. If the job itself was interrupted, the next change recovers unfinished work. After a failed exclusive start, check data compatibility before running `ship rollback` to restart the last good release.
+Ship serializes changes on the server. Once a deploy starts its systemd job it survives an SSH disconnect. Check `ship status box` before retrying. If the job itself was interrupted, the next change recovers unfinished work.
 
 Maintenance can restart services. Only `--reboot` permits a requested reboot, then Ship reconnects and checks the apps. Maintenance keeps current and previous images and never prunes volumes. Monitor disk space, including Docker build cache, and leave enough memory for builds and overlapping releases. Rebuild apps to update their base images.
 

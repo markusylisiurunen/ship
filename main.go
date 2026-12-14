@@ -20,6 +20,7 @@ type Request struct {
 	Config   *Config
 	Revision string
 	Key      string
+	Job      string
 	Follow   bool
 	Failed   bool
 	Reboot   bool
@@ -33,6 +34,8 @@ const help = `Usage: ship <command>
   rollback                         Start the previous release with current secrets
   status [server]                  Check this app or all apps on a server
   logs [server:app] [-f|--failed]  Show logs, follow them or inspect a failed deploy
+  run <job>                        Run a job in the current container
+  logs --job <job>                 Show output from the latest run
   secret set <key>                 Read a value from a hidden prompt or stdin
 
 Run app commands beside ship.toml. A server is an SSH alias or user@hostname.`
@@ -81,7 +84,19 @@ func run(args []string) error {
 		if len(args) == 1 {
 			return remote(args[0], req, nil)
 		}
+	case "run":
+		if len(args) != 1 || !dnsLabel.MatchString(args[0]) {
+			return errors.New("usage: ship run <job>")
+		}
+		req.Job = args[0]
 	case "logs":
+		if len(args) > 0 && args[0] == "--job" {
+			if len(args) != 2 || !dnsLabel.MatchString(args[1]) {
+				return errors.New("usage: ship logs --job <job>")
+			}
+			req.Job = args[1]
+			break
+		}
 		args, req.Follow = takeFlag(args, "-f")
 		args, req.Failed = takeFlag(args, "--failed")
 		if len(args) > 1 || req.Follow && req.Failed {

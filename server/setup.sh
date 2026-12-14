@@ -88,6 +88,9 @@ EOF
 
 setup() {
     check_host
+    if [[ -f $state/jobs.py ]]; then
+        python3 -I "$state/jobs.py" --recover
+    fi
     echo "Preparing Ubuntu $VERSION_ID…" >&3
     install -d -m 0700 -o root -g root "$state"
     # An interrupted first install can resume without mistaking our packages for someone else's.

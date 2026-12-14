@@ -130,6 +130,7 @@ def mutate(req):
             raise RuntimeError('another Ship operation is running. Check ship status and retry') from None
         if Path('/run/ship-reboot').exists():
             raise RuntimeError('reboot scheduled. Retry after the server restarts')
+        jobs.recover_all()
         apps = release.states()
         for name, state in apps.items():
             if state.get('pending'):

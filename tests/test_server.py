@@ -1,9 +1,10 @@
 import fcntl
 import json
-import os
+import io
 import subprocess
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -67,6 +68,26 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(('start', 'old') in calls, restarted)
                 self.assertEqual(bool(state.get('stopped')), stopped)
 
+    def test_failed_commit_keeps_automatic_restart_intent(self):
+        config = {'Deploy': 'exclusive', 'Rollback': 'auto', 'Domain': ''}
+        old = {'id': 'old', 'name': 'prior', 'config': config}
+        new = {'id': 'new', 'config': config, 'revision': 'abc'}
+        state = {'current': old, 'pending': new}
+
+        def save(app, data):
+            if 'retiring' in data:
+                self.assertNotIn('restart', data['current'])
+                raise OSError('commit failed')
+
+        with (patch.object(release, 'create'), patch.object(release, 'save', side_effect=save),
+              patch.object(release, 'docker', return_value='/notes') as docker,
+              patch.object(routes, 'apply'), patch.object(routes, 'wait_ready')):
+            with self.assertRaises(OSError):
+                release.activate('notes', state, {})
+            release.undo('notes', state, {'notes': state})
+            docker.assert_any_call('start', 'old')
+            self.assertNotIn('stopped', state)
+
     def test_failed_fallback_leaves_a_recoverable_stopped_release(self):
         state = {'current': {'id': 'old'}, 'stopped': True,
                  'pending': {'id': 'new', 'restart': True, 'revision': 'abc'}}
@@ -93,38 +114,99 @@ class Jobs(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         self.enterContext(patch.multiple(jobs, ROOT=root, LOCK=root / 'lock', REBOOT=root / 'reboot'))
-        self.enterContext(patch.dict(os.environ, PATH=f'{root}:{os.environ["PATH"]}'))
-        docker = root / 'docker'
-        docker.write_text('#!/bin/sh\necho "$@"\n[ "$3" != fail ]\n')
-        docker.chmod(0o700)
+        self.enterContext(patch.object(jobs, 'engine', self.engine))
+        self.exit_code = 0
+        self.boot = 'initial'
         self.app = root / 'notes'
         self.app.mkdir()
         self.job = {'Name': 'backup', 'Interval': 600, 'Command': ['backup']}
         self.current = {'config': {'Jobs': [self.job]}, 'id': 'live', 'revision': 'abc'}
         self.publish()
 
+    @contextmanager
+    def engine(self, path, body=None):
+        if path.endswith('/exec'):
+            self.command = body['Cmd']
+            data = {'Id': 'instance'}
+        elif path == 'exec/instance/start':
+            record = jobs.load(self.app / 'jobs/backup')
+            self.assertEqual(record['exec'], 'instance')
+            self.assertEqual(record['status'], 'running')
+            self.exit_code = int(self.command == ['fail'])
+            output = f'{record["container"]} {self.command[0]}'.encode()
+            yield io.BytesIO(b'\x01\0\0\0' + len(output).to_bytes(4) + output)
+            return
+        elif path == 'exec/instance/json':
+            data = {'Running': self.exit_code is None, 'ExitCode': self.exit_code}
+        else:
+            self.assertTrue(path.startswith('containers/'))
+            data = {'State': {'Running': True, 'StartedAt': self.boot}}
+        response = io.BytesIO(json.dumps(data).encode())
+        response.status = 200
+        yield response
+
     def publish(self):
         (self.app / 'state.json').write_text(json.dumps({'current': self.current}))
 
     def test_timer_rechecks_active_release_and_preserves_last_success(self):
-        jobs.run('notes', 'backup', scheduled=True)
+        jobs.run('notes', 'backup', minute=600)
         first = jobs.history('notes', 'backup')
         self.assertEqual(first['status'], 'ok')
         self.current['id'] = 'replacement'
         self.job['Command'] = ['fail']
         self.publish()
-        jobs.run('notes', 'backup', scheduled=True)
+        jobs.run('notes', 'backup', minute=600)
         self.assertEqual(first, jobs.history('notes', 'backup'))
         with self.assertRaises(RuntimeError):
             jobs.run('notes', 'backup')
         latest = jobs.history('notes', 'backup')
         self.assertEqual(first['success'], latest['success'])
         self.assertEqual(latest['status'], 'failed (1)')
-        self.assertEqual((self.app / 'jobs/backup/output').read_text(), 'exec replacement fail\n')
+        self.assertEqual((self.app / 'jobs/backup/output').read_text(), 'replacement fail')
         self.current['config']['Jobs'] = []
         self.publish()
         with self.assertRaises(ValueError):
             jobs.run('notes', 'backup')
+
+    def test_interrupted_worker_blocks_retries_and_server_changes_until_exit(self):
+        with patch.object(jobs, 'capture', side_effect=ConnectionError):
+            with self.assertRaises(ConnectionError):
+                jobs.run('notes', 'backup')
+        self.exit_code = None
+        for action in (lambda: jobs.run('notes', 'backup'), jobs.recover_all):
+            with self.assertRaisesRegex(RuntimeError, 'instance'):
+                action()
+        self.exit_code = 0
+        jobs.recover_all()
+        self.assertEqual(jobs.history('notes', 'backup')['status'], 'ok')
+
+    def test_unknown_exec_requires_proof_the_container_stopped(self):
+        with patch.object(jobs, 'capture', side_effect=ConnectionError):
+            with self.assertRaises(ConnectionError):
+                jobs.run('notes', 'backup')
+        original = jobs.inspect
+        with patch.object(jobs, 'inspect', lambda path: None if path.startswith('exec/') else original(path)):
+            with self.assertRaises(RuntimeError):
+                jobs.recover_all()
+            self.boot = 'restarted'
+            jobs.recover_all()
+            self.assertEqual(jobs.history('notes', 'backup')['status'], 'interrupted')
+
+    def test_scheduling_uses_tick_minute_but_manual_runs_use_actual_start(self):
+        self.job['Interval'] = 60
+        self.publish()
+        with patch.object(jobs.time, 'time', return_value=601):
+            jobs.run('notes', 'backup', minute=600)
+        self.assertEqual(jobs.history('notes', 'backup')['started'], 601)
+        with patch.object(jobs.time, 'time', return_value=660.8), patch.object(subprocess, 'run') as launch:
+            jobs.tick()
+            self.assertEqual(launch.call_args.args[0][-1], '660')
+            jobs.run('notes', 'backup', minute=660)
+        self.assertEqual(jobs.history('notes', 'backup')['started'], 660)
+        with patch.object(jobs.time, 'time', return_value=675):
+            jobs.run('notes', 'backup')
+        jobs.run('notes', 'backup', minute=720)
+        self.assertEqual(jobs.history('notes', 'backup')['started'], 675)
 
     def test_timer_skips_a_deploy_or_an_active_run(self):
         folder = self.app / 'jobs/backup'
@@ -132,7 +214,7 @@ class Jobs(unittest.TestCase):
         for path in [jobs.LOCK, folder / 'lock']:
             with path.open('a') as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                jobs.run('notes', 'backup', scheduled=True)
+                jobs.run('notes', 'backup', minute=600)
                 self.assertFalse(jobs.history('notes', 'backup'))
                 with self.assertRaises(RuntimeError):
                     jobs.run('notes', 'backup')

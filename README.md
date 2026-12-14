@@ -111,9 +111,11 @@ every = "30m"
 command = ["/app/backup", "--upload"]
 ```
 
-Ship runs the argument list directly with `docker exec` in the active container. The command can access the app's files and environment. Have it create a consistent snapshot, upload it to your storage provider and exit nonzero on failure. Never put secrets in command arguments or output.
+Ship uses the local Docker Engine socket to run the argument list directly in the active container. The command can access the app's files and environment. Have it create a consistent snapshot, upload it to your storage provider and exit nonzero on failure. Never put secrets in command arguments or output.
 
-A systemd timer checks once a minute. Jobs are due on the first tick and then at whole-minute intervals from the last start, including manual runs. Missed intervals coalesce into one run. A job never starts twice concurrently. Different jobs may run together. During a deployment or maintenance, due jobs wait for the next tick. While jobs run, server changes fail fast so you can retry after they finish. Deploy and rollback use the jobs declared by the active release.
+A systemd timer checks once a minute. Jobs are due on the first tick. Scheduled runs count intervals from the triggering minute, so worker startup time does not shift the schedule. Manual runs reset the interval from their actual start. Missed intervals coalesce into one run. A job never starts twice concurrently. Different jobs may run together. During a deployment or maintenance, due jobs wait for the next tick. While jobs run, server changes fail fast so you can retry after they finish. Deploy and rollback use the jobs declared by the active release.
+
+If a worker disconnects, Ship checks the saved Docker exec ID before retrying the job or changing the server. If Docker cannot confirm the command exited, Ship blocks those operations until it can confirm an exit or the original container process has stopped. Inspect the reported container with `docker top` and check the backup destination. If Docker has forgotten the exec, plan a safe container restart after confirming the job has finished.
 
 ```sh
 ship run backup          # run now and wait for the result

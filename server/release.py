@@ -176,8 +176,9 @@ def activate(app, state, following):
         print('Verifying HTTPS…')
         routes.wait_ready(candidate, public=True)
     docker('update', '--restart', 'unless-stopped', candidate['id'])
-    candidate.pop('restart', None)
-    committed = {'current': candidate, 'previous': old, 'retiring': bool(old)}
+    current = candidate.copy()
+    current.pop('restart', None)
+    committed = {'current': current, 'previous': old, 'retiring': bool(old)}
     save(app, committed)
     return committed
 

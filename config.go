@@ -15,23 +15,26 @@ import (
 )
 
 type Config struct {
-	App         string   `toml:"app"`
-	Server      string   `toml:"server"`
-	Domain      string   `toml:"domain"`
-	Path        string   `toml:"path"`
-	Network     string   `toml:"network"`
-	Data        string   `toml:"data"`
-	Check       Check    `toml:"check"`
-	Verify      string   `toml:"verify"`
-	Deploy      string   `toml:"deploy"`
-	Rollback    string   `toml:"rollback"`
-	Stop        string   `toml:"stop" json:"-"`
-	StopSeconds int64    `toml:"-"`
-	Memory      string   `toml:"memory"`
-	CPUs        float64  `toml:"cpus"`
-	Jobs        []Job    `toml:"jobs"`
-	Port        int      `toml:"port"`
-	Secrets     []string `toml:"secrets"`
+	App          string            `toml:"app"`
+	Server       string            `toml:"server"`
+	Domain       string            `toml:"domain"`
+	Path         string            `toml:"path"`
+	Network      string            `toml:"network"`
+	Data         string            `toml:"data"`
+	Check        Check             `toml:"check"`
+	Verify       string            `toml:"verify"`
+	Deploy       string            `toml:"deploy"`
+	Rollback     string            `toml:"rollback"`
+	Stop         string            `toml:"stop" json:"-"`
+	StopSeconds  int64             `toml:"-"`
+	Memory       string            `toml:"memory"`
+	CPUs         float64           `toml:"cpus"`
+	Jobs         []Job             `toml:"jobs"`
+	Port         int               `toml:"port"`
+	Secrets      []string          `toml:"secrets"`
+	Env          map[string]string `toml:"env"`
+	Labels       map[string]string `toml:"labels"`
+	DockerSocket bool              `toml:"docker_socket"`
 }
 
 type Check struct {
@@ -48,10 +51,10 @@ type Job struct {
 
 var (
 	memorySize = regexp.MustCompile(`^[1-9][0-9]*[mg]$`)
-	configKey  = regexp.MustCompile(`^[a-z]+$`)
+	configKey  = regexp.MustCompile(`^[a-z_]+$`)
 	dnsLabel   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	simplePath = regexp.MustCompile(`^/[a-zA-Z0-9_./~-]*$`)
-	secretName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	envName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 func localConfig() (*Config, error) {
@@ -74,7 +77,10 @@ func readConfig(r io.Reader) (*Config, error) {
 	}
 	// The decoder also matches struct fields case-insensitively.
 	for _, key := range meta.Keys() {
-		for _, part := range key {
+		for i, part := range key {
+			if i == 1 && (key[0] == "env" || key[0] == "labels") {
+				continue
+			}
 			if !configKey.MatchString(part) {
 				return nil, fmt.Errorf("ship.toml: keys must be lowercase: %q", key)
 			}
@@ -159,10 +165,29 @@ func (c *Config) validate(meta toml.MetaData) error {
 			return fmt.Errorf("job %s requires a whole-minute interval such as 10m and a nonempty command", job.Name)
 		}
 	}
+	if c.DockerSocket && c.Data == "/var/run/docker.sock" {
+		return errors.New("data conflicts with docker_socket")
+	}
+	for key, value := range c.Labels {
+		if key == "" || strings.ContainsAny(key, "= \t\n\r\x00") || strings.ContainsRune(value, 0) {
+			return fmt.Errorf("invalid Docker label %q", key)
+		}
+		if strings.HasPrefix(key, "ship.") {
+			return errors.New("labels starting with ship. are reserved")
+		}
+	}
+	for key, value := range c.Env {
+		if !envName.MatchString(key) || strings.ContainsAny(value, "\r\n\x00") {
+			return fmt.Errorf("env requires a variable name and a single-line value for %q", key)
+		}
+	}
 	seen := make(map[string]bool)
 	for _, key := range c.Secrets {
-		if !secretName.MatchString(key) {
+		if !envName.MatchString(key) {
 			return errors.New("secrets must contain environment variable names")
+		}
+		if _, ok := c.Env[key]; ok {
+			return fmt.Errorf("%q is declared in both env and secrets", key)
 		}
 		if seen[key] {
 			return fmt.Errorf("duplicate secret %q", key)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -27,6 +28,22 @@ func TestPipedSecret(t *testing.T) {
 		r.Close()
 		if (err != nil) != (tc.want == "") || string(got) != tc.want {
 			t.Errorf("input %q: got %q, %v", tc.input, got, err)
+		}
+	}
+}
+
+func TestSecretsFromEnv(t *testing.T) {
+	t.Setenv("DEPLOY_KEY", "  $literal=value  ")
+	t.Setenv("UNRELATED", "private")
+	values, err := secretsFromEnv([]string{"DEPLOY_KEY"})
+	if err != nil || len(values) != 1 || values["DEPLOY_KEY"] != "  $literal=value  " {
+		t.Fatal("expected only the declared secret, unchanged")
+	}
+	for _, invalid := range []string{"", "private\nOTHER=value", strings.Repeat("x", maxSecretSize+1)} {
+		t.Setenv("SECOND_KEY", invalid)
+		values, err := secretsFromEnv([]string{"DEPLOY_KEY", "SECOND_KEY"})
+		if values != nil || err == nil || !strings.Contains(err.Error(), "SECOND_KEY") || strings.Contains(err.Error(), "private") {
+			t.Fatal("expected rejection naming only the invalid key")
 		}
 	}
 }

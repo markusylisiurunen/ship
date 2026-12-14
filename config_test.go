@@ -91,3 +91,39 @@ command = ["/backup", "s3"]
 		}
 	}
 }
+
+func TestContainerSettings(t *testing.T) {
+	const base = "app = 'notes'\nserver = 'box'\n"
+	c, err := readConfig(strings.NewReader(base + `docker_socket = true
+secrets = ["TOKEN"]
+[env]
+LOG_LEVEL = "info"
+MixedCase = " $TOKEN=x "
+[labels]
+"dev.example.logs" = "notes"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.DockerSocket || c.Env["LOG_LEVEL"] != "info" || c.Env["MixedCase"] != " $TOKEN=x " || c.Labels["dev.example.logs"] != "notes" {
+		t.Fatalf("unexpected container settings: %+v", c)
+	}
+	for _, settings := range []string{
+		`docker_socket = "true"`,
+		`env = { PORT = 8080 }`,
+		`env = { "bad-key" = "x" }`,
+		`env = { X = "first\nTOKEN=second" }`,
+		`secrets = ["TOKEN"]
+env.TOKEN = ""`,
+		`labels = { "ship.app" = "other" }`,
+		`labels = { "x=y" = "z" }`,
+		`labels = { "dev.example.logs" = true }`,
+		`labels.dev.example.logs = "notes"`,
+		`Env.KEY = "x"`,
+		`check.HTTP = "/"`,
+	} {
+		if _, err := readConfig(strings.NewReader(base + settings)); err == nil {
+			t.Errorf("accepted %s", settings)
+		}
+	}
+}

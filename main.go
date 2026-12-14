@@ -10,27 +10,29 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
 
 type Request struct {
-	Action   string
-	App      string
-	Config   *Config
-	Revision string
-	Key      string
-	Job      string
-	Follow   bool
-	Failed   bool
-	Reboot   bool
+	Action       string
+	App          string
+	Config       *Config
+	Revision     string
+	SecretValues map[string]string `json:",omitempty"`
+	Key          string
+	Job          string
+	Follow       bool
+	Failed       bool
+	Reboot       bool
 }
 
 const help = `Usage: ship <command>
 
   setup <server>                   Prepare a fresh Ubuntu server
   maintain <server> [--reboot]     Apply updates and check apps
-  deploy                           Deploy this directory from Git HEAD
+  deploy [--secrets-from-env]      Deploy Git HEAD, optionally supplying declared secrets
   rollback                         Start the previous release with current secrets
   status [server]                  Check this app or all apps on a server
   logs [server:app] [-f|--failed]  Show logs, follow them or inspect a failed deploy
@@ -69,10 +71,11 @@ func run(args []string) error {
 		}
 		return remote(args[0], req, nil)
 	case "deploy":
+		args, fromEnv := takeFlag(args, "--secrets-from-env")
 		if len(args) != 0 {
-			return errors.New("usage: ship deploy")
+			return errors.New("usage: ship deploy [--secrets-from-env]")
 		}
-		return deploy()
+		return deploy(fromEnv)
 	case "rollback":
 		if len(args) != 0 {
 			return errors.New("usage: ship rollback")
@@ -111,7 +114,7 @@ func run(args []string) error {
 			return remote(server, req, nil)
 		}
 	case "secret":
-		if len(args) != 2 || args[0] != "set" || !secretName.MatchString(args[1]) {
+		if len(args) != 2 || args[0] != "set" || !envName.MatchString(args[1]) {
 			return errors.New("usage: ship secret set <key> (read the value from stdin)")
 		}
 		req.Key = args[1]
@@ -145,15 +148,23 @@ func takeFlag(args []string, flag string) ([]string, bool) {
 	return slices.Delete(args, i, i+1), true
 }
 
+const maxSecretSize = 64 << 10
+
+func validateSecret(value string) error {
+	if len(value) == 0 || len(value) > maxSecretSize || strings.ContainsAny(value, "\r\n\x00") || !utf8.ValidString(value) {
+		return errors.New("secret must be one nonempty UTF-8 line of at most 64 KiB without NUL bytes")
+	}
+	return nil
+}
+
 func readSecret(in *os.File) ([]byte, error) {
-	const maxSize = 64 << 10
 	var value []byte
 	var err error
 	fd := int(in.Fd())
 	if term.IsTerminal(fd) {
 		value, err = promptSecret(fd)
 	} else {
-		value, err = io.ReadAll(io.LimitReader(in, maxSize+3))
+		value, err = io.ReadAll(io.LimitReader(in, maxSecretSize+3))
 		if line, ok := bytes.CutSuffix(value, []byte("\n")); ok {
 			value = bytes.TrimSuffix(line, []byte("\r"))
 		}
@@ -161,8 +172,8 @@ func readSecret(in *os.File) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read secret: %w", err)
 	}
-	if len(value) == 0 || len(value) > maxSize || bytes.ContainsAny(value, "\r\n\x00") {
-		return nil, errors.New("secret must be one nonempty line of at most 64 KiB without NUL bytes")
+	if err := validateSecret(string(value)); err != nil {
+		return nil, err
 	}
 	return value, nil
 }

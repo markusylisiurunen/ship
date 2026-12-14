@@ -8,6 +8,24 @@ Use a lowercase DNS label of 2–63 characters for `app`. Reserve those Docker c
 
 Ship stores secrets in root-only files on the server. Administrators and anyone with Docker access can read them. Keep secrets out of build contexts, command arguments and logs.
 
+Set `docker_socket = true` at the top level of `ship.toml` to mount `/var/run/docker.sock` at the same path inside the container. **This grants effective root access to the host.** Use it only for trusted images and code. The socket is absent by default.
+
+## Runtime configuration and CI secrets
+
+Put top-level settings such as `secrets` before `[env]` and `[labels]`. Quote label names containing dots. Ship reserves `ship.*` for its own metadata. Runtime environment values must be single-line strings. Ship does not expand `$VARIABLES` or allow the same key in `[env]` and `secrets`.
+
+For an app declaring `secrets = ["SIGNING_KEY"]`, use this GitHub Actions step after installing Ship and configuring SSH:
+
+```yaml
+- name: Deploy API
+  working-directory: apps/notes-api
+  env:
+    SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+  run: ship deploy --secrets-from-env
+```
+
+Only declared keys are supplied. Each secret must be one nonempty UTF-8 line of at most 64 KiB. Ship passes secrets to the running container, never to the image build. A failed candidate leaves saved secrets unchanged. Rollback restores the earlier release’s configuration, including its `[env]` values and labels, but uses the latest saved secrets.
+
 ## Routing and readiness
 
 The most specific route prefix wins. Caddy strips the prefix before forwarding. With `path = "/api"`, `check = { http = "/ready" }` probes `/ready` directly on the container. `verify = "/ready"` probes `/api/ready` through Caddy at the origin, bypassing upstream DNS and proxies. HTTPS verification allows up to 90 seconds. Both HTTP probes require 2xx without authentication or redirects.

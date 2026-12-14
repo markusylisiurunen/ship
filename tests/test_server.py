@@ -4,7 +4,7 @@ import io
 import subprocess
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -43,6 +43,54 @@ class Routing(unittest.TestCase):
 
 
 class Recovery(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(release, 'ROOT', root))
+
+    def test_deploy_promotes_only_committed_secrets_and_recovers_after_interruption(self):
+        self.enterContext(chdir(release.ROOT))
+        folder = release.ROOT / 'notes'
+        key = folder / 'secrets' / 'TOKEN'
+        key.parent.mkdir(parents=True)
+        key.write_text('original')
+        config = {'App': 'notes', 'Server': 'box', 'Domain': '', 'Path': '', 'Deploy': 'overlap',
+                  'Secrets': ['TOKEN'], 'Env': {'REGION': 'west'}, 'Network': '', 'StopSeconds': 10,
+                  'Check': {'HTTP': ''}, 'Memory': '', 'CPUs': 0, 'Data': '', 'DockerSocket': True,
+                  'Labels': {'dev.example.logs': 'notes'}}
+        req = {'Action': 'deploy', 'App': 'notes', 'Revision': 'abc', 'Config': config,
+               'SecretValues': {'TOKEN': 'new=secret'}}
+        self.enterContext(patch.object(release, 'build'))
+
+        def docker(*args):
+            self.assertNotIn('new=secret', ' '.join(args))
+            if args[0] == 'create':
+                self.assertEqual(Path('env').read_text(), 'REGION=west\nTOKEN=new=secret\n')
+                self.assertIn('dev.example.logs=notes', args)
+                self.assertIn('type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock', args)
+                return 'candidate'
+            return ''
+
+        self.enterContext(patch.object(release, 'docker', docker))
+        self.enterContext(patch.object(subprocess, 'run'))
+        self.enterContext(patch.object(routes, 'apply'))
+        with patch.object(routes, 'wait_ready', side_effect=RuntimeError('unready')):
+            with self.assertRaises(RuntimeError):
+                release.deploy(req, {})
+        self.assertEqual(key.read_text(), 'original')
+        self.assertNotIn('new=secret', (folder / 'failed.log').read_text())
+        self.assertFalse((folder / 'pending-secrets').exists())
+
+        with patch.object(routes, 'wait_ready'), patch.object(release, 'finish', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                release.deploy(req, release.states())
+        self.assertNotIn('new=secret', (folder / 'state.json').read_text())
+        state = release.states()['notes']
+        release.finish('notes', state)
+        self.assertEqual(key.read_text(), 'new=secret')
+        self.assertFalse((folder / 'pending-secrets').exists())
+        release.prepare({'Action': 'rollback', 'App': 'notes'}, {'previous': state['current']})
+        self.assertIn('TOKEN=new=secret', Path('env').read_text())
+
     def test_failed_start_respects_exclusivity_and_restart_policy(self):
         for strategy, data, rollback, stopped, restarted in [
             ('exclusive', '', 'manual', True, False),

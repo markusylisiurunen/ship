@@ -71,9 +71,19 @@ network = "notes"
 check = { http = "/ready" }
 verify = "/ready"
 secrets = ["SIGNING_KEY"]
+
+[env]
+LOG_LEVEL = "info"
+
+[labels]
+"dev.example.logs" = "notes-api"
 ```
 
-Before deploying, run `ship secret set SIGNING_KEY`. Enter one line at the hidden prompt or pipe it on stdin. The next deploy or rollback supplies declared secrets as environment variables. Keep originals outside Git.
+Use `[env]` for ordinary runtime variables and `[labels]` for Docker container labels. Both take literal strings. Keep secrets out of Git.
+
+Run `ship secret set SIGNING_KEY` and enter one line at the hidden prompt or pipe it on stdin. Deploys and rollbacks use the saved values for declared secrets.
+
+In CI, `ship deploy --secrets-from-env` reads every declared secret from the local environment. Missing or empty values fail before SSH. A successful deploy saves the values on the server for future use.
 
 Trusted apps with `network = "notes"` can call `http://notes-api:8080/notes` directly. Omit `domain` and its routing settings for a private service. A standalone worker can omit `network` too.
 
@@ -126,7 +136,7 @@ ship status             # check the last success
 
 Run `ship maintain box` to upgrade packages, remove old Ship images and check apps. Services may restart. Check `ship status box` for free space and pending reboots. Use `ship maintain box --reboot` to allow a reboot and have Ship reconnect and check the apps.
 
-See the [operations reference](docs/operations.md) for network access, shutdown and rollback settings, scheduling details and interrupted jobs.
+See the [operations reference](docs/operations.md) for CI secrets, Docker socket access, networking and recovery.
 
 ## Development
 

@@ -35,13 +35,17 @@ def active(apps):
             for name, state in apps.items() if state.get('current')}
 
 
-def environment(app, config):
-    lines = []
+def environment(app, config, supplied):
+    lines = [f'{key}={value}\n'.encode() for key, value in (config.get('Env') or {}).items()]
     for key in config['Secrets']:
-        path = ROOT / app / 'secrets' / key
-        if not path.exists():
-            raise ValueError(f'missing secret. Run ship secret set {key}')
-        lines.append(key.encode() + b'=' + path.read_bytes() + b'\n')
+        if supplied is not None:
+            value = supplied[key].encode()
+        else:
+            path = ROOT / app / 'secrets' / key
+            if not path.exists():
+                raise ValueError(f'missing secret. Run ship secret set {key}')
+            value = path.read_bytes()
+        lines.append(key.encode() + b'=' + value + b'\n')
     Path('env').write_bytes(b''.join(lines))
 
 
@@ -83,6 +87,10 @@ def create(release):
         args += ['--memory', config['Memory']]
     if config['CPUs']:
         args += ['--cpus', str(config['CPUs'])]
+    for key, value in (config.get('Labels') or {}).items():
+        args += ['--label', f'{key}={value}']
+    if config.get('DockerSocket'):
+        args += ['--mount', 'type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock']
     if config['Data']:
         args += ['--mount', f'type=volume,source=ship-{config["App"]},target={config["Data"]}']
     release['id'] = docker(*args, release['image'])
@@ -123,15 +131,27 @@ def undo(app, state, apps):
             docker('rename', old['id'], app)
     if 'id' in pending:
         routes.apply(active(apps), force=True)
+    (ROOT / app / 'pending-secrets').unlink(missing_ok=True)
     state.pop('pending')
     state['failed'] = pending['revision']
     save(app, state)
 
 
-def retire(app, state):
-    remove(state['previous'])
-    del state['retiring']
-    save(app, state)
+def finish(app, state):
+    # The state commit decides whether to keep the new secrets. Replay all
+    # writes under the lock if the worker stopped partway through.
+    folder = ROOT / app
+    staged = folder / 'pending-secrets'
+    if staged.exists():
+        (folder / 'secrets').mkdir(exist_ok=True)
+        values = json.loads(staged.read_bytes())
+        for key in state['current']['config']['Secrets']:
+            atomic_write(folder / 'secrets' / key, values[key].encode())
+        staged.unlink()
+    if state.get('retiring'):
+        remove(state['previous'])
+        del state['retiring']
+        save(app, state)
 
 
 def prepare(req, state):
@@ -145,7 +165,7 @@ def prepare(req, state):
         config, revision = req['Config'], req['Revision']
         image = f'ship/{req["App"]}:{secrets.token_hex(8)}'
     print(f'{config["App"]} → {config["Server"]}  {revision[:8]}')
-    environment(req['App'], config)
+    environment(req['App'], config, req.get('SecretValues'))
     return dict(config=config, revision=revision, image=image, port=None, name='ship.' + secrets.token_hex(10))
 
 
@@ -206,6 +226,8 @@ def deploy(req, apps):
     try:
         if req['Action'] == 'deploy':
             build(candidate)
+            if req.get('SecretValues'):
+                (folder / 'pending-secrets').write_bytes(json.dumps(req['SecretValues']).encode())
         committed = activate(app, state, following)
     except Exception as error:
         print(error)
@@ -218,8 +240,7 @@ def deploy(req, apps):
         elif state.get('current'):
             print(f'Kept {state["current"]["revision"][:8]} active.')
         raise RuntimeError('deployment failed. See ship logs --failed') from error
-    if committed['retiring']:
-        retire(app, committed)
+    finish(app, committed)
     config = candidate['config']
     location = ('https://' + config['Domain'] + config['Path'] if config['Domain']
                 else f'{app} (private)')

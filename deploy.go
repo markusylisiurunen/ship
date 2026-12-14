@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-func deploy() error {
+func deploy(fromEnv bool) error {
 	archive, err := os.CreateTemp("", "ship-*.tar")
 	if err != nil {
 		return err
@@ -33,7 +33,28 @@ func deploy() error {
 		return err
 	}
 	req := Request{Action: "deploy", App: c.App, Config: c, Revision: revision}
+	if fromEnv {
+		req.SecretValues, err = secretsFromEnv(c.Secrets)
+		if err != nil {
+			return err
+		}
+	}
 	return remote(c.Server, req, archive)
+}
+
+func secretsFromEnv(keys []string) (map[string]string, error) {
+	values := make(map[string]string, len(keys))
+	for _, key := range keys {
+		value := os.Getenv(key)
+		if value == "" {
+			return nil, fmt.Errorf("missing or empty environment variable %s", key)
+		}
+		if err := validateSecret(value); err != nil {
+			return nil, fmt.Errorf("%s: %w", key, err)
+		}
+		values[key] = value
+	}
+	return values, nil
 }
 
 func snapshot(dst io.Writer) (string, error) {

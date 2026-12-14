@@ -136,8 +136,7 @@ def mutate(req):
             if state.get('pending'):
                 print(f'Recovering interrupted deployment of {name}…')
                 release.undo(name, state, apps)
-            if state.get('retiring'):
-                release.retire(name, state)
+            release.finish(name, state)
         if req['Action'] == 'maintain':
             return maintain(req, apps)
         if req['Action'] == 'secret':

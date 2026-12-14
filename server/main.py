@@ -26,8 +26,8 @@ def busy():
     return False
 
 
-def status(apps, app, warming=False):
-    deadline = time.monotonic() + (30 if warming else 0)
+def status(apps, app, after_maintenance=False):
+    deadline = time.monotonic() + (30 if after_maintenance else 0)
     free = shutil.disk_usage(ROOT.parent).free / 1e9
     print(f'{free:.1f} GB free' + (' · reboot required' if REBOOT.exists() else ''))
     if app and app not in apps:
@@ -35,6 +35,9 @@ def status(apps, app, warming=False):
     if not apps:
         print('No apps deployed yet.')
     healthy = True
+    if after_maintenance and free < 5:
+        print('ship: less than 5 GB free after maintenance. Check df -h /var/lib/ship and docker system df', file=sys.stderr)
+        healthy = False
     for name in sorted([app] if app else apps):
         state = apps[name]
         current = state.get('current')
@@ -119,7 +122,7 @@ def maintain(req, apps):
         subprocess.run(['systemd-run', '--quiet', '--on-active=4s', '/usr/bin/systemctl', 'reboot'], check=True)
         Path('/run/ship-reboot').touch()
         return 42
-    return status(apps, '', warming=True)
+    return status(apps, '', after_maintenance=True)
 
 
 def mutate(req):
@@ -186,7 +189,7 @@ def main():
         return mutate(req)
     try:
         if action == 'status':
-            return status(release.states(), req['App'], warming=req['Reboot'])
+            return status(release.states(), req['App'], after_maintenance=req['Reboot'])
         if action == 'logs':
             return logs(req, release.states().get(req['App'], {}))
         return mutate(req)

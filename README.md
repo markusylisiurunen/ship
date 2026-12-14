@@ -136,6 +136,8 @@ ship status             # check the last success
 
 Run `ship maintain box` to upgrade packages, remove old Ship images and check apps. Services may restart. Check `ship status box` for free space and pending reboots. Use `ship maintain box --reboot` to allow a reboot and have Ship reconnect and check the apps.
 
+Maintenance exits with an error if the filesystem containing `/var/lib/ship` has less than 5 GB free after cleanup. Check `df -h /var/lib/ship` and `docker system df` on the server. Ship only removes its own images.
+
 See the [operations reference](docs/operations.md) for CI secrets, Docker socket access, networking and recovery.
 
 ## Development

@@ -6,6 +6,10 @@ Ship deploys the owner's HTTP apps to individual Ubuntu servers. Optimize for on
 
 Read `README.md` for the user experience, deployment contract and checks. The Go CLI validates the committed app snapshot and sends it over OpenSSH. `transport.go` embeds `server/`, so use `go run .` or rebuild after editing a script. `server/main.py` runs on Ubuntu, `release.py` owns release transitions and Docker, and `routes.py` owns the shared Caddy routes.
 
+## CLI releases
+
+Release only when asked, from a clean `main` after `./check` passes. Follow the calendar versioning rules in README.md. Check existing remote tags for the UTC month before choosing the next tag. Pushing the tag publishes the release.
+
 ## Deployment safeguards
 
 - Keep ordinary checks local. Setting up, deploying to, maintaining or rebooting a real machine needs explicit permission for that target. Use disposable infrastructure for live tests. Never assume an SSH alias is a test host.

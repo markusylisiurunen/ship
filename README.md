@@ -145,4 +145,10 @@ There is no resident Ship process or laptop inventory. On the host, use `docker 
 
 Use Go 1.25.1+, Bash and Python 3.12+ with its standard library. Run `go run . --help` from a fresh checkout. `./check` runs formatting checks, vet, Go tests, shell syntax checks and Python tests without credentials or a VPS. Run a focused test with `go test -run TestConfig` or `PYTHONPATH=server python3 -B -m unittest discover -s tests -k Routing`.
 
-`go build -o ship .` embeds the server scripts. Rebuild after changing them. CI checks pull requests and main. Version tags (`v*`) build macOS and Linux binaries for arm64 and amd64 and publish them with SHA-256 checksums.
+`go build -o ship .` embeds the server scripts. Rebuild after changing them. CI checks pull requests and main.
+
+## Release the CLI
+
+Tag releases `vYYYY.M.N` using the UTC year and month without leading zeros. Start at `0` each month and increment the last number for each release: `v2026.12.0`, `v2026.12.1`, then `v2027.1.0` in January.
+
+Pushing the tag triggers CI to check the code and publish macOS and Linux binaries for arm64 and amd64 with SHA-256 checksums.

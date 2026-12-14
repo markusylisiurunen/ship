@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import jobs
+import main
 import release
 import routes
 
@@ -255,6 +256,21 @@ class Jobs(unittest.TestCase):
             jobs.run('notes', 'backup')
         jobs.run('notes', 'backup', minute=720)
         self.assertEqual(jobs.history('notes', 'backup')['started'], 675)
+
+    def test_server_change_waits_for_backup_and_keeps_exclusive_access(self):
+        with jobs.LOCK.open('a') as backup, jobs.LOCK.open('a') as change:
+            fcntl.flock(backup, fcntl.LOCK_SH)
+            with patch.object(main.time, 'sleep', side_effect=lambda _: backup.close()):
+                main.acquire_lock(change, 'deploy')
+            self.assertTrue(main.busy())
+
+    def test_maintenance_times_out_while_backup_holds_lock(self):
+        with jobs.LOCK.open('a') as backup, jobs.LOCK.open('a') as change:
+            fcntl.flock(backup, fcntl.LOCK_SH)
+            with patch.object(main, 'time') as clock:
+                clock.monotonic.side_effect = [0, 60]
+                with self.assertRaisesRegex(RuntimeError, 'did not start'):
+                    main.acquire_lock(change, 'maintain')
 
     def test_timer_skips_a_deploy_or_an_active_run(self):
         folder = self.app / 'jobs/backup'

@@ -15,10 +15,11 @@ from release import ROOT, docker
 
 REBOOT = Path('/run/reboot-required')
 WORK = Path.cwd()
+LOCK_TIMEOUT = 60
 
 
 def busy():
-    with open('/run/ship.lock', 'a') as lock:
+    with jobs.LOCK.open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -125,12 +126,25 @@ def maintain(req, apps):
     return status(apps, '', after_maintenance=True)
 
 
-def mutate(req):
-    with open('/run/ship.lock', 'w') as lock:
+def acquire_lock(lock, action):
+    deadline = None
+    while deadline is None or time.monotonic() < deadline:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
         except BlockingIOError:
-            raise RuntimeError('another Ship operation is running. Check ship status and retry') from None
+            if action not in ('deploy', 'maintain'):
+                raise RuntimeError('another Ship operation is running. Check ship status and retry') from None
+        if deadline is None:
+            print(f'Waiting up to {LOCK_TIMEOUT} seconds for the server lock…')
+            deadline = time.monotonic() + LOCK_TIMEOUT
+        time.sleep(1)
+    raise RuntimeError(f'{action} did not start: server lock still busy after {LOCK_TIMEOUT} seconds')
+
+
+def mutate(req):
+    with jobs.LOCK.open('a') as lock:
+        acquire_lock(lock, req['Action'])
         if Path('/run/ship-reboot').exists():
             raise RuntimeError('reboot scheduled. Retry after the server restarts')
         jobs.recover_all()

@@ -124,7 +124,7 @@ every = "30m"
 command = ["/app/backup", "--upload"]
 ```
 
-Commit and deploy. Ship runs the command inside the database container within the first minute, then every 30 minutes. A job never overlaps itself. If Ship blocks a deployment or maintenance while a job runs, retry after it finishes. Your program must upload a consistent backup off the server and exit nonzero on failure. Test restores.
+Commit and deploy. Ship runs the command inside the database container within the first minute, then every 30 minutes. A job never overlaps itself. `ship deploy` and `ship maintain` wait up to 60 seconds for the server lock. If the wait times out, the operation never starts. Your program must upload a consistent backup off the server and exit nonzero on failure. Test restores.
 
 ```sh
 ship run backup         # run now and wait

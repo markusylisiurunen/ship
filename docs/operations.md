@@ -1,0 +1,44 @@
+# Ship operations reference
+
+## Access and ownership
+
+Ship assumes one trusted operator with administrative access to every app. For CI, provision an SSH key and verified `known_hosts` entry before invoking Ship. Setup preserves the SSH port and enables UFW for SSH and web traffic.
+
+Use a lowercase DNS label of 2–63 characters for `app`. Reserve those Docker container names and the `ship/` image namespace for Ship. Deleting a local `ship.toml` doesn't remove the app or its data. The build context comes from `git archive`. Use `ARG VERSION` in the Dockerfile to read the commit SHA.
+
+Ship stores secrets in root-only files on the server. Administrators and anyone with Docker access can read them. Keep secrets out of build contexts, command arguments and logs.
+
+## Routing and readiness
+
+The most specific route prefix wins. Caddy strips the prefix before forwarding. With `path = "/api"`, `check = { http = "/ready" }` probes `/ready` directly on the container. `verify = "/ready"` probes `/api/ready` through Caddy at the origin, bypassing upstream DNS and proxies. HTTPS verification allows up to 90 seconds. Both HTTP probes require 2xx without authentication or redirects.
+
+Keep readiness checks fast and safe to repeat. `ship status` runs them too. Each attempt has three seconds. A timeout can leave a command running inside the container.
+
+## Private connections
+
+`network = "notes"` creates or joins the Docker network `ship-notes`. Use application authentication. Private callers should reconnect and resolve the app name again when a release changes.
+
+- Attach a separately managed service to `ship-notes` to reach it without publishing a host port. Docker-published ports can bypass UFW. Ship publishes its own app ports only on loopback.
+- To reach a service on the host, use `host.docker.internal`. The service must listen on a reachable address and the firewall must allow the intended network.
+
+## Storage and replacement
+
+Ship mounts a named Docker volume (`ship-notes-db` for `notes-db`) at `data`. Make the directory writable by the container's runtime user. Ship doesn't manage migrations.
+
+If either release requires exclusive access, the transition is exclusive. Set `rollback = "auto"` on an exclusive release **only if the old code can safely run after the new version has written data**. On startup failure, Ship then attempts to restart the last good release. The default is `"manual"`.
+
+Each container keeps its own `stop` setting, including during rollback. Docker sends the image's stop signal and waits `"10s"` by default before killing the process. Use a whole number of seconds such as `"30s"` or `"infinite"` to wait indefinitely. An unresponsive process can then block server changes indefinitely. Host shutdown and daemon restarts have separate limits.
+
+## Job timing and recovery
+
+Use whole-minute intervals and unique lowercase DNS labels for job names. Ship runs the argument list directly without a shell. Jobs share the container's files, environment and resource limits. Deploy and rollback activate the selected release's job definitions.
+
+A systemd timer checks once a minute. Scheduled intervals count from the triggering minute. Manual runs reset the interval from their actual start. Missed intervals produce one run. Different jobs may run together. During deployment or maintenance, due jobs wait for the next tick.
+
+If a worker disconnects, the command may still be running. Ship checks the Docker execution ID and blocks retries and server changes while the outcome is unknown. Inspect the reported container with `docker top` and check the backup destination. If Docker has forgotten the execution ID, confirm the job finished before planning a safe container restart.
+
+## Inspect the host
+
+Ship serializes server changes. If a deployment worker itself was interrupted, the next change recovers unfinished work. Inspect the host with `docker ps`, `docker logs notes` and `journalctl -u caddy`. Treat logs and release records under `/var/lib/ship/apps/<app>/` as sensitive.
+
+Maintenance keeps current and previous images and never prunes volumes. Allow disk space for Docker's build cache and memory for builds and overlapping releases. Rebuild apps to update their base images.

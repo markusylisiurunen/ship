@@ -1,11 +1,16 @@
 # Ship
 
-`ship` is a CLI tool for opinionated way to deploy applications to a VPS on Hetzner. It contains two main components:
+Ship deploys the owner's HTTP apps to individual Ubuntu servers. Optimize for one operator who can SSH into the machine. Keep one current interface. No other customers depend on old commands or on-disk layouts. This does not make deployed data disposable.
 
-- `agent`: A Go binary which will be downloaded on the VPS and which will execute the actual operations on the VPS. Entry point at `cmd/agent`.
-- `client`: A Go binary which orchestrates what happens on the server. Most often, it executes the `agent` binary with set configuration. Entry point at `cmd/client`.
+## Where to start
 
-Create disposable files with `mktemp`, or `mktemp -d` for a directory, instead of inventing paths.
+Read `README.md` for the user experience, deployment contract and checks. The Go CLI validates the committed app snapshot and sends it over OpenSSH. `transport.go` embeds `server/`, so use `go run .` or rebuild after editing a script. `server/main.py` runs on Ubuntu, `release.py` owns release transitions and Docker, and `routes.py` owns the shared Caddy routes.
+
+## Deployment safeguards
+
+- Keep ordinary checks local. Setting up, deploying to, maintaining or rebooting a real machine needs explicit permission for that target. Use disposable infrastructure for live tests. Never assume an SSH alias is a test host.
+- Treat a lost SSH connection as an unknown outcome. Check server state before retrying. Never start a second writer or automatically restore old code after a candidate could have changed persistent data.
+- Keep secrets out of arguments, logs and build contexts. Never prune unowned resources or persistent data. A server may also run services outside Ship.
 
 <!-- agents:testing:start -->
 

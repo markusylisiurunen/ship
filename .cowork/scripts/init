@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-"$(dirname "$0")/activate"
-go build ./...
+if [[ -f go.mod ]]; then
+    go build -mod=readonly -o /dev/null ./...
+fi

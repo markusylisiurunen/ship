@@ -1,6 +1,14 @@
 # Ship
 
-Ship deploys the owner's HTTP apps to individual Ubuntu servers. Optimize for one operator who can SSH into the machine. Keep one current interface. No other customers depend on old commands or on-disk layouts. This does not make deployed data disposable.
+Ship is a personal deployment tool for one operator running real services. It should take a fresh Ubuntu VPS from any provider, prepare it for production, and keep many independently deployed apps running on it through updates and reboots. Design for someone returning months later with only the app repository and SSH access. They should be able to see what’s running, diagnose a failure and recover with Ship and ordinary Linux tools.
+
+## Design decisions
+
+- Start with the operator’s experience. Sketch the `ship.toml`, command, output and next step when something fails before choosing the implementation. Keep a simple website as easy to deploy as the first example in `README.md`.
+- Minimize what the operator must understand and maintain over the server’s lifetime. Prefer facilities already on the host. Adding code to make an interrupted deploy safe can be worth it. Adding a service to operate or state to keep on a laptop needs a concrete reason.
+- Give apps building blocks they can combine. A web frontend, private API and database can share a server and communicate while each deploys on its own. Ship can schedule a command inside the database container. The app owns the backup procedure, retention and restores.
+- Keep independent decisions separate. A public HTTP app can use a command to signal readiness. A worker with no local data may still need exclusive deployment. Whether two versions can run together says nothing about whether old code can safely read data the new version wrote.
+- Only the owner’s projects use Ship. Keep one current interface and allow breaking changes when they simplify it. If a change affects a running installation, explain how to migrate safely. Never treat deployed data as disposable.
 
 ## Where to start
 
@@ -13,7 +21,8 @@ Release only when asked, from a clean `main` after `./check` passes. Follow the 
 ## Deployment safeguards
 
 - Keep ordinary checks local. Setting up, deploying to, maintaining or rebooting a real machine needs explicit permission for that target. Use disposable infrastructure for live tests. Never assume an SSH alias is a test host.
-- Treat a lost SSH connection as an unknown outcome. Check server state before retrying. Never start a second writer or automatically restore old code after a candidate could have changed persistent data.
+- Treat a lost SSH connection as an unknown outcome. Check server state before retrying. A deploy or job can outlive its caller.
+- Respect single-writer constraints. If an exclusive candidate may have changed data, require manual recovery unless the operator explicitly opted into automatic rollback. Rolling back code never rolls back data.
 - Keep secrets out of arguments, logs and build contexts. Never prune unowned resources or persistent data. A server may also run services outside Ship.
 
 <!-- agents:testing:start -->

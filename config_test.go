@@ -12,7 +12,7 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != 8080 || c.Check.HTTP != "/" || c.Domain != "notes.example.com" {
+	if c.PIDs != 1024 || c.Port != 8080 || c.Check.HTTP != "/" || c.Domain != "notes.example.com" {
 		t.Fatalf("unexpected public app settings: %+v", c)
 	}
 	const private = app + "network = 'product'\n"
@@ -82,6 +82,8 @@ command = ["/backup", "s3"]
 		`deploy = "rolling"`,
 		`stop = "0s"`,
 		`cpus = nan`,
+		`pids = 0`,
+		`pids = -1`,
 		`rollback = "auto"`,
 		`jobs = [{name="backup", every="1s", command=["cmd"]}]`,
 		`jobs = [{name="x", every="1h", command=["cmd"]}, {name="x", every="1m", command=["cmd"]}]`,
@@ -95,6 +97,7 @@ command = ["/backup", "s3"]
 func TestContainerSettings(t *testing.T) {
 	const base = "app = 'notes'\nserver = 'box'\n"
 	c, err := readConfig(strings.NewReader(base + `docker_socket = true
+pids = 2048
 secrets = ["TOKEN"]
 [env]
 LOG_LEVEL = "info"
@@ -105,7 +108,7 @@ MixedCase = " $TOKEN=x "
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.DockerSocket || c.Env["LOG_LEVEL"] != "info" || c.Env["MixedCase"] != " $TOKEN=x " || c.Labels["dev.example.logs"] != "notes" {
+	if c.PIDs != 2048 || !c.DockerSocket || c.Env["LOG_LEVEL"] != "info" || c.Env["MixedCase"] != " $TOKEN=x " || c.Labels["dev.example.logs"] != "notes" {
 		t.Fatalf("unexpected container settings: %+v", c)
 	}
 	for _, settings := range []string{

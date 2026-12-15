@@ -49,8 +49,7 @@ check_host() {
         pid=$(systemctl show --property MainPID --value caddy)
     fi
 
-    # Caddy also needs its loopback admin port for reloads.
-    listeners=$(ss -H -lntup '( sport = :80 or sport = :443 or sport = :2019 )')
+    listeners=$(ss -H -lntup '( sport = :80 or sport = :443 )')
     while read -r line; do
         [[ -z $line || $line == *"pid=$pid,"* ]] || fail "port already in use: $line"
     done <<<"$listeners"
@@ -61,6 +60,9 @@ configure_access() {
     cat >/etc/ssh/sshd_config.d/00-ship.conf <<'EOF'
 PasswordAuthentication no
 KbdInteractiveAuthentication no
+LoginGraceTime 30
+MaxAuthTries 3
+MaxStartups 10:30:60
 EOF
     sshd -t
     local effective
@@ -86,6 +88,102 @@ EOF
     fi
 }
 
+configure_swap() {
+    local swap=$state/swapfile active
+    active=$(swapon --noheadings --raw --show=NAME)
+    if [[ ! -f $swap ]]; then
+        # Respect provider swap, including inactive entries configured for the next boot.
+        if [[ -n $active ]] || awk '!/^ *#/ && $3 == "swap" {found=1} END {exit !found}' /etc/fstab; then
+            return
+        fi
+        rm -f "$swap.next"
+        (( $(df -B1 --output=avail "$state" | tail -1) >= 2*1024*1024*1024 + 5000000000 )) ||
+            fail 'need 2 GiB for swap plus 5 GB free; configure swap or expand storage first'
+        (umask 077; dd if=/dev/zero of="$swap.next" bs=1M count=2048 status=none)
+        mkswap "$swap.next"
+        mv "$swap.next" "$swap"
+    fi
+    if ! grep -Fxq "$swap" <<<"$active"; then
+        swapon "$swap"
+    fi
+    if ! grep -q "^${swap}[[:space:]]" /etc/fstab; then
+        printf '\n%s none swap sw,nofail 0 0\n' "$swap" >>/etc/fstab
+    fi
+    echo 'vm.swappiness=10' >/etc/sysctl.d/90-ship-swap.conf
+    sysctl -p /etc/sysctl.d/90-ship-swap.conf
+}
+
+configure_host() {
+    configure_swap
+    timedatectl set-timezone UTC
+    if [[ $(timedatectl show -p CanNTP --value) == no ]]; then
+        "${apt[@]}" install --no-install-recommends systemd-timesyncd
+        systemctl restart systemd-timedated
+    fi
+    timedatectl set-ntp true
+
+    # Ubuntu's Apport can replace core_pattern late in boot.
+    if [[ -f /etc/default/apport ]]; then
+        sed -i 's/^enabled=.*/enabled=0/' /etc/default/apport
+        systemctl disable --now apport.service
+    fi
+    echo 'kernel.core_pattern=|/bin/false' >/etc/sysctl.d/99-ship-core.conf
+    sysctl -p /etc/sysctl.d/99-ship-core.conf
+
+    install -d /etc/systemd/journald.conf.d
+    cat >/etc/systemd/journald.conf.d/90-ship.conf <<'EOF'
+[Journal]
+Storage=persistent
+SystemMaxUse=500M
+SystemKeepFree=2G
+MaxRetentionSec=30day
+EOF
+    systemctl restart systemd-journald
+    journalctl --flush
+}
+
+configure_services() {
+    local units=/etc/systemd/system service i
+    install -d "$units/caddy.service.d" /etc/docker
+    cat >"$units/caddy.service.d/ship.conf" <<'EOF'
+[Unit]
+StartLimitIntervalSec=60
+StartLimitBurst=5
+[Service]
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=ship-caddy
+RuntimeDirectoryMode=0700
+EOF
+    cat >"$units/shipbuild.slice" <<'EOF'
+[Slice]
+CPUWeight=20
+MemoryMax=60%
+MemorySwapMax=512M
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable --now shipbuild.slice
+    configure_daemons
+    if [[ -f $state/restart-docker && -f $state/ready ]]; then
+        # Enable live restore in the running daemon before its first restart.
+        systemctl reload docker
+        for ((i=0; i<10; i++)); do
+            [[ $(docker info --format '{{.LiveRestoreEnabled}}') == true ]] && break
+            sleep 1
+        done
+        (( i < 10 )) || fail 'Docker did not enable live restore; refusing to restart it'
+    fi
+    for service in docker caddy; do
+        if [[ -f $state/restart-$service ]]; then
+            echo "Restarting $service to apply new settings…" >&3
+            systemctl restart "$service"
+            rm "$state/restart-$service"
+        fi
+    done
+}
+
 setup() {
     check_host
     if [[ -f $state/jobs.py ]]; then
@@ -98,9 +196,13 @@ setup() {
 
     local apt=(apt-get -y -o DPkg::Lock::Timeout=180 -o APT::Update::Error-Mode=any -o DPkg::Options::=--force-confold)
     "${apt[@]}" update
+    if [[ ! -f $state/ready ]]; then
+        "${apt[@]}" --with-new-pkgs upgrade
+    fi
     "${apt[@]}" install --no-install-recommends --no-upgrade ca-certificates curl python3 ufw unattended-upgrades
     echo "Securing SSH on port $ssh_port and configuring the firewall…" >&3
     configure_access
+    configure_host
 
     cat >/etc/apt/apt.conf.d/99ship <<'EOF'
 APT::Periodic::Enable "1";
@@ -126,7 +228,7 @@ EOF
     if [[ ! -e /etc/caddy/Caddyfile ]]; then
         [[ ! -f $state/ready ]] || fail 'missing /etc/caddy/Caddyfile'
         install -d -m 0755 /etc/caddy
-        printf '{\n\tadmin localhost:2019\n}\n' >/etc/caddy/Caddyfile
+        printf '{\n\tadmin off\n}\n' >/etc/caddy/Caddyfile
     fi
     "${apt[@]}" install --no-install-recommends --no-upgrade docker-ce docker-ce-cli containerd.io docker-buildx-plugin caddy
     systemctl enable --now docker caddy
@@ -134,6 +236,13 @@ EOF
     version=$(docker version --format '{{.Server.Version}}')
     dpkg --compare-versions "$version" ge 28 || fail "Docker 28 or newer required, found $version"
     docker buildx version
+    [[ $(docker info --format '{{.CgroupDriver}}:{{.CgroupVersion}}') == systemd:2 ]] ||
+        fail 'build limits require Docker with systemd and cgroup v2'
+    configure_services
+    if [[ -f /run/reboot-required ]]; then
+        echo 'Reboot required. Run ship maintain with --reboot during a maintenance window.' >&3
+    fi
+    touch "$state/baseline"
     mv "$state/setting-up" "$state/ready"
 }
 

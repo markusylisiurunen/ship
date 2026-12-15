@@ -1,5 +1,23 @@
 # Ship operations reference
 
+## Upgrade an existing Ship server
+
+Pause deployments and update Ship on operator machines and in CI together. Keep an SSH session open and make sure you can reach the provider console. If your agent offers multiple keys, configure `IdentityFile` and `IdentitiesOnly yes` first. The server will allow three authentication attempts per connection.
+
+Run `ship setup box` during a maintenance window. Ship preserves the routes in its existing Caddyfile and leaves app releases, secrets and volumes in place. It enables Docker live restore before restarting Docker and restarts Caddy to move its admin API to a private socket. Expect a brief interruption. If setup is interrupted, run it again. Unchanged Docker and Caddy configurations don't trigger another restart.
+
+Run `ship status box` before resuming deployments. Use `ship maintain box` for package upgrades on an existing server. Add `--reboot` if a reboot is needed and the downtime is acceptable. Use the updated CLI for subsequent operations. The old CLI expects Caddy on TCP port 2019.
+
+The new build limits apply on the next build. Setup doesn't recreate containers or networks. The process limit applies when Ship next creates each container, including during rollback. Check thread-heavy apps before deploying. Docker's default logging and port settings apply to new containers and new bridge networks respectively. Ship already publishes app ports explicitly on loopback.
+
+## Server defaults
+
+- **Ubuntu:** Setup enables clock synchronization and UTC, disables automatic core dump storage and keeps a persistent journal for up to 30 days with a 500 MiB budget and a 2 GiB free-space target. SSH gives clients 30 seconds to authenticate and throttles unauthenticated connections starting at 10, refusing new ones at 60.
+- **Swap:** Setup leaves existing swap alone. Otherwise it creates a 2 GiB swap file, sets swappiness to 10 and requires another 5 GB free on the Ship filesystem. Configure swap yourself first if the filesystem doesn't support swap files.
+- **Builds:** Dockerfile `RUN` steps share a systemd slice with CPU weight 20 (default 100), 60% of host RAM and up to 512 MiB of swap. This requires Docker with systemd and cgroup v2. Heavy builds can fail at the limit. Image transfers, the Docker daemon and running apps are outside that budget. Docker targets 10 GB of build cache during garbage collection. This is not a disk quota.
+- **Docker:** Ship sets a 60-second daemon shutdown timeout and enables live restore for compatible daemon restarts. Container stop deadlines still apply. The default local log driver rotates three 10 MiB files per container. Published ports default to loopback on the default bridge and new user-defined bridges. Explicit host addresses override that default.
+- **Caddy:** The admin endpoint is `unix//run/ship-caddy/admin.sock`. Clients have 10 seconds to send headers and two minutes between requests. Systemd waits five seconds after a failure and allows five starts per minute.
+
 ## Access and ownership
 
 Ship assumes one trusted operator with administrative access to every app. For CI, provision an SSH key and verified `known_hosts` entry before invoking Ship. Setup preserves the SSH port and enables UFW for SSH and web traffic.

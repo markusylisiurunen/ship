@@ -59,7 +59,9 @@ def network(config):
 def build(release):
     started = time.monotonic()
     print('Building on the server…')
-    args = ['docker', 'build', '--pull', '--build-arg', 'VERSION=' + release['revision'],
+    # BuildKit hands the slice:prefix: parent to runc for each Dockerfile RUN.
+    args = ['docker', 'build', '--cgroup-parent', 'shipbuild.slice:docker:', '--pull',
+            '--build-arg', 'VERSION=' + release['revision'],
             '--tag', release['image'], '--label', 'ship.app=' + release['config']['App'], '-']
     with open('input', 'rb') as source, open('build.log', 'wb') as log:
         result = subprocess.run(args, stdin=source, stdout=log, stderr=subprocess.STDOUT)
@@ -74,6 +76,7 @@ def create(release):
     net = network(config)
     args = ['create', '--pull=never', '--init', '--name', release['name'], '--network', net,
             '--add-host', 'host.docker.internal:host-gateway', '--env-file', 'env',
+            '--pids-limit', str(config.get('PIDs', 1024)),
             '--security-opt', 'no-new-privileges', '--log-driver', 'local',
             '--log-opt', 'max-size=10m', '--log-opt', 'max-file=3',
             '--stop-timeout', str(config['StopSeconds'])]

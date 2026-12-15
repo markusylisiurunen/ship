@@ -107,9 +107,13 @@ func setup(server string) error {
 	if err != nil {
 		return err
 	}
+	baseline, err := scripts.ReadFile("server/baseline.py")
+	if err != nil {
+		return err
+	}
 	fmt.Printf("Setting up %s…\n", server)
 	cmd := ssh(server, elevate+`flock -n -E 75 /run/ship.lock bash -se -- "${SSH_CONNECTION##* }"`)
-	cmd.Stdin = strings.NewReader(string(body))
+	cmd.Stdin = strings.NewReader("configure_daemons() { python3 -I - <<'PYTHON'\n" + string(baseline) + "\nPYTHON\n}\n" + string(body))
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 75 {

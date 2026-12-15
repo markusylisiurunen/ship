@@ -3,6 +3,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from baseline import CADDY_GLOBALS
+
 
 CADDYFILE = Path('/etc/caddy/Caddyfile')
 
@@ -29,7 +31,7 @@ def sites_for(releases):
 
 
 def render(releases):
-    lines = ['{', '\tadmin localhost:2019', '}']
+    lines = [CADDY_GLOBALS.rstrip()]
     for domain, routes in sorted(sites_for(releases).items()):
         lines += ['', f'{domain} {{', '\troute {']
         # Match complete path segments, longest first, with the root last.

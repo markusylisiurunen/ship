@@ -2,13 +2,11 @@
 
 ## Upgrade an existing Ship server
 
-Pause deployments and update Ship on operator machines and in CI together. Keep an SSH session open and make sure you can reach the provider console. If your agent offers multiple keys, configure `IdentityFile` and `IdentitiesOnly yes` first. The server will allow three authentication attempts per connection.
+Pause deployments and update Ship locally and in CI together. Keep an SSH session open and make sure you can reach the provider console. SSH allows three authentication attempts per connection. If your agent offers multiple keys, set `IdentityFile` and `IdentitiesOnly yes` first.
 
-Run `ship setup box` during a maintenance window. Ship preserves the routes in its existing Caddyfile and leaves app releases, secrets and volumes in place. It enables Docker live restore before restarting Docker and restarts Caddy to move its admin API to a private socket. Expect a brief interruption. If setup is interrupted, run it again. Unchanged Docker and Caddy configurations don't trigger another restart.
+Run `ship setup box` during a maintenance window. Docker and Caddy may restart, briefly interrupting traffic. Setup preserves routes, releases, secrets and volumes. If interrupted, rerun setup. Check `ship status box` before resuming deployments.
 
-Run `ship status box` before resuming deployments. Use `ship maintain box` for package upgrades on an existing server. Add `--reboot` if a reboot is needed and the downtime is acceptable. Use the updated CLI for subsequent operations. The old CLI expects Caddy on TCP port 2019.
-
-The new build limits apply on the next build. Setup doesn't recreate containers or networks. The process limit applies when Ship next creates each container, including during rollback. Check thread-heavy apps before deploying. Docker's default logging and port settings apply to new containers and new bridge networks respectively. Ship already publishes app ports explicitly on loopback.
+Setup leaves running containers and existing networks in place. Build limits apply on the next build. Check `pids` for thread-heavy apps before deploying or rolling back, since the limit applies when Ship creates a container.
 
 ## Server defaults
 

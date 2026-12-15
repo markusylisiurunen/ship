@@ -20,7 +20,7 @@ On macOS or Linux, install Ship with `go install .` from this checkout (Go 1.25.
 2. Connect as root or a user with passwordless sudo. We’ll use the SSH alias `box` throughout. You can also use `user@host`. Run `ssh box` and verify the host key against the provider console.
 3. Run `ship setup box`. Ship upgrades Ubuntu packages on first setup, disables password login, configures the firewall and security updates, and installs Docker and Caddy. Setup reports pending reboots but never reboots the server. Ship manages the Caddyfile and won’t adopt an unrelated Docker or Caddy installation.
 
-**Upgrading an existing Ship server?** [Rerun setup during a maintenance window](docs/operations.md#upgrade-an-existing-ship-server) before deploying or rolling back with this CLI. Updating the CLI alone leaves the server unchanged.
+If a previous version of Ship set up the server, [rerun setup during a maintenance window](docs/operations.md#upgrade-an-existing-ship-server) before deploying or rolling back.
 
 ## Deploy your first app
 

@@ -147,9 +147,8 @@ def mutate(req):
         acquire_lock(lock, req['Action'])
         if Path('/run/ship-reboot').exists():
             raise RuntimeError('reboot scheduled. Retry after the server restarts')
-        if req['Action'] in ('deploy', 'rollback'):
-            if not (ROOT.parent / 'baseline').exists() or (ROOT.parent / 'setting-up').exists():
-                raise RuntimeError('run ship setup with this CLI before deploying or rolling back')
+        if not (ROOT.parent / 'baseline').exists() or (ROOT.parent / 'setting-up').exists():
+            raise RuntimeError('run ship setup with this CLI before making changes')
         jobs.recover_all()
         apps = release.states()
         for name, state in apps.items():

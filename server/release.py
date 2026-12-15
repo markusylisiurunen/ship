@@ -59,8 +59,8 @@ def network(config):
 def build(release):
     started = time.monotonic()
     print('Building on the server…')
-    # BuildKit hands the slice:prefix: parent to runc for each Dockerfile RUN.
-    args = ['docker', 'build', '--cgroup-parent', 'shipbuild.slice:docker:', '--pull',
+    # BuildKit treats a relative parent as a path under system.slice.
+    args = ['docker', 'build', '--cgroup-parent', '/shipbuild.slice/', '--pull',
             '--build-arg', 'VERSION=' + release['revision'],
             '--tag', release['image'], '--label', 'ship.app=' + release['config']['App'], '-']
     with open('input', 'rb') as source, open('build.log', 'wb') as log:

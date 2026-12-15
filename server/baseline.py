@@ -29,7 +29,7 @@ def migrate_caddy(text):
 
 
 def docker_config(config):
-    config.update({'live-restore': True, 'shutdown-timeout': 60, 'ip': '127.0.0.1',
+    config.update({'live-restore': False, 'shutdown-timeout': 60, 'ip': '127.0.0.1',
                    'log-driver': 'local', 'log-opts': {'max-size': '10m', 'max-file': '3', 'compress': 'true'}})
     bridge = config.setdefault('default-network-opts', {}).setdefault('bridge', {})
     bridge['com.docker.network.bridge.host_binding_ipv4'] = '127.0.0.1'

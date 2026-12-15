@@ -121,8 +121,10 @@ func setup(server string) error {
 		}
 		return fmt.Errorf("setup on %s: %w", server, err)
 	}
-	if err := ssh(server, "true").Run(); err != nil {
-		return errors.New("could not reconnect after setup. Check SSH access from the provider console")
+	check := ssh(server, "true")
+	check.Stderr = os.Stderr
+	if err := check.Run(); err != nil {
+		return fmt.Errorf("could not reconnect after setup. Try ssh %s. If your agent offers multiple keys, set IdentityFile and IdentitiesOnly yes for this host", server)
 	}
 	fmt.Printf("%s is ready for apps.\n", server)
 	return nil

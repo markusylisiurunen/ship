@@ -17,10 +17,10 @@ Live at https://notes.example.com
 On macOS or Linux, install Ship with `go install .` from this checkout (Go 1.25.1+). Make sure `$(go env GOPATH)/bin`, Git and SSH are on your `PATH`. Docker runs on the server.
 
 1. Create a **fresh Ubuntu 24.04 or 26.04 LTS** VPS with your SSH public key. Allow SSH and TCP ports 80 and 443 through the provider firewall. Point your domain’s A and any AAAA records at the server.
-2. Connect as root or a user with passwordless sudo. We’ll use the SSH alias `box` throughout. You can also use `user@host`. Run `ssh box` and verify the host key against the provider console.
+2. Connect as root or a user with passwordless sudo. We’ll use the SSH alias `box` throughout. You can also use `user@host`. Setup allows three SSH authentication attempts per connection. If your agent offers several keys, set `IdentityFile` to the correct key and `IdentitiesOnly yes` for `box` in `~/.ssh/config` first. Run `ssh box` and verify the host key against the provider console.
 3. Run `ship setup box`. Ship upgrades Ubuntu packages on first setup, disables password login, configures the firewall and security updates, and installs Docker and Caddy. Setup reports pending reboots but never reboots the server. Ship manages the Caddyfile and won’t adopt an unrelated Docker or Caddy installation.
 
-If a previous version of Ship set up the server, [rerun setup during a maintenance window](docs/operations.md#upgrade-an-existing-ship-server) before deploying or rolling back.
+If a previous version of Ship set up the server, [rerun setup during a maintenance window](docs/operations.md#upgrade-an-existing-ship-server) before deploying, rolling back, setting secrets or running maintenance.
 
 ## Deploy your first app
 

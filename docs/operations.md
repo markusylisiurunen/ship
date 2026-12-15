@@ -4,16 +4,18 @@
 
 Pause deployments and update Ship locally and in CI together. Keep an SSH session open and make sure you can reach the provider console. SSH allows three authentication attempts per connection. If your agent offers multiple keys, set `IdentityFile` and `IdentitiesOnly yes` first.
 
-Run `ship setup box` during a maintenance window. Docker and Caddy may restart, briefly interrupting traffic. Setup preserves routes, releases, secrets and volumes. If interrupted, rerun setup. Check `ship status box` before resuming deployments.
+Before setup, check any non-Ship containers on Docker’s default bridge. Ports published without a host address can become loopback-only after Docker restarts. For services that must stay public, specify the host address explicitly, for example `-p 0.0.0.0:8443:8443` for all IPv4 interfaces. Existing user-defined networks keep their settings.
 
-Setup leaves running containers and existing networks in place. Build limits apply on the next build. Check `pids` for thread-heavy apps before deploying or rolling back, since the limit applies when Ship creates a container.
+Run `ship setup box` during a maintenance window. Docker and Caddy may restart, interrupting apps and traffic. Check restart policies for non-Ship containers. Setup preserves routes, releases, secrets and volumes. If interrupted, rerun setup. Until setup finishes, Ship blocks deployments, rollbacks, secret changes and maintenance. Status and logs remain available. Check `ship status box` before resuming deployments.
+
+Build limits apply on the next build. Check `pids` for thread-heavy apps before deploying or rolling back, since the limit applies when Ship creates a container.
 
 ## Server defaults
 
 - **Ubuntu:** Setup enables clock synchronization and UTC, disables automatic core dump storage and keeps a persistent journal for up to 30 days with a 500 MiB budget and a 2 GiB free-space target. SSH gives clients 30 seconds to authenticate and throttles unauthenticated connections starting at 10, refusing new ones at 60.
 - **Swap:** Setup leaves existing swap alone. Otherwise it creates a 2 GiB swap file, sets swappiness to 10 and requires another 5 GB free on the Ship filesystem. Configure swap yourself first if the filesystem doesn't support swap files.
 - **Builds:** Dockerfile `RUN` steps share a systemd slice with CPU weight 20 (default 100), 60% of host RAM and up to 512 MiB of swap. This requires Docker with systemd and cgroup v2. Heavy builds can fail at the limit. Image transfers, the Docker daemon and running apps are outside that budget. Docker targets 10 GB of build cache during garbage collection. This is not a disk quota.
-- **Docker:** Ship sets a 60-second daemon shutdown timeout and enables live restore for compatible daemon restarts. Container stop deadlines still apply. The default local log driver rotates three 10 MiB files per container. Published ports default to loopback on the default bridge and new user-defined bridges. Explicit host addresses override that default.
+- **Docker:** Ship sets a 60-second daemon shutdown timeout. Docker stops containers when the daemon shuts down and restarts running Ship apps when it starts again. The default local log driver rotates three 10 MiB files per container. Published ports default to loopback on the default bridge and new user-defined bridges. Explicit host addresses override that default.
 - **Caddy:** The admin endpoint is `unix//run/ship-caddy/admin.sock`. Clients have 10 seconds to send headers and two minutes between requests. Systemd waits five seconds after a failure and allows five starts per minute.
 
 ## Access and ownership

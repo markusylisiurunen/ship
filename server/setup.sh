@@ -143,7 +143,7 @@ EOF
 }
 
 configure_services() {
-    local units=/etc/systemd/system service i
+    local units=/etc/systemd/system service binding
     install -d "$units/caddy.service.d" /etc/docker
     cat >"$units/caddy.service.d/ship.conf" <<'EOF'
 [Unit]
@@ -166,15 +166,6 @@ EOF
     systemctl daemon-reload
     systemctl enable --now shipbuild.slice
     configure_daemons
-    if [[ -f $state/restart-docker && -f $state/ready ]]; then
-        # Enable live restore in the running daemon before its first restart.
-        systemctl reload docker
-        for ((i=0; i<10; i++)); do
-            [[ $(docker info --format '{{.LiveRestoreEnabled}}') == true ]] && break
-            sleep 1
-        done
-        (( i < 10 )) || fail 'Docker did not enable live restore; refusing to restart it'
-    fi
     for service in docker caddy; do
         if [[ -f $state/restart-$service ]]; then
             echo "Restarting $service to apply new settings…" >&3
@@ -182,6 +173,10 @@ EOF
             rm "$state/restart-$service"
         fi
     done
+    binding=$(docker network inspect bridge --format '{{index .Options "com.docker.network.bridge.host_binding_ipv4"}}')
+    if [[ $binding != 127.0.0.1 ]]; then
+        echo 'The default Docker bridge may expose ports publicly. Bind private ports to 127.0.0.1 explicitly. After the next reboot, check with docker network inspect bridge.' >&3
+    fi
 }
 
 setup() {

@@ -107,9 +107,13 @@ func setup(server string) error {
 	if err != nil {
 		return err
 	}
+	baseline, err := scripts.ReadFile("server/baseline.py")
+	if err != nil {
+		return err
+	}
 	fmt.Printf("Setting up %s…\n", server)
 	cmd := ssh(server, elevate+`flock -n -E 75 /run/ship.lock bash -se -- "${SSH_CONNECTION##* }"`)
-	cmd.Stdin = strings.NewReader(string(body))
+	cmd.Stdin = strings.NewReader("configure_daemons() { python3 -I - <<'PYTHON'\n" + string(baseline) + "\nPYTHON\n}\n" + string(body))
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 75 {
@@ -117,8 +121,10 @@ func setup(server string) error {
 		}
 		return fmt.Errorf("setup on %s: %w", server, err)
 	}
-	if err := ssh(server, "true").Run(); err != nil {
-		return errors.New("could not reconnect after setup. Check SSH access from the provider console")
+	check := ssh(server, "true")
+	check.Stderr = os.Stderr
+	if err := check.Run(); err != nil {
+		return fmt.Errorf("could not reconnect after setup. Try ssh %s. If your agent offers multiple keys, set IdentityFile and IdentitiesOnly yes for this host", server)
 	}
 	fmt.Printf("%s is ready for apps.\n", server)
 	return nil

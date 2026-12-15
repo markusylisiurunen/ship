@@ -8,6 +8,7 @@ from contextlib import chdir, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+import baseline
 import jobs
 import main
 import release
@@ -16,6 +17,25 @@ import routes
 
 def site(path='', verify='/'):
     return {'config': {'Domain': 'example.org', 'Path': path, 'Verify': verify}, 'port': 12345}
+
+
+class Setup(unittest.TestCase):
+    def test_setup_preserves_routes_and_matches_later_deploys(self):
+        apps = {'web': site(verify='/live'), 'api': site('/api')}
+        expected = routes.render(apps)
+        old = '{\n\tadmin localhost:2019\n}\n' + expected[len(baseline.CADDY_GLOBALS):]
+        self.assertEqual(baseline.migrate_caddy(old), expected)
+        self.assertEqual(baseline.migrate_caddy(expected), expected)
+        with self.assertRaises(ValueError):
+            baseline.migrate_caddy('custom site')
+
+    def test_setup_preserves_unrelated_docker_settings(self):
+        config = {'data-root': '/mnt/docker', 'default-network-opts': {'bridge': {'mtu': '1400'}}}
+        text = baseline.docker_config(config)
+        result = json.loads(text)
+        self.assertEqual(result['data-root'], '/mnt/docker')
+        self.assertEqual(result['default-network-opts']['bridge']['mtu'], '1400')
+        self.assertEqual(baseline.docker_config(result), text)
 
 
 class Routing(unittest.TestCase):
@@ -66,6 +86,7 @@ class Recovery(unittest.TestCase):
             self.assertNotIn('new=secret', ' '.join(args))
             if args[0] == 'create':
                 self.assertEqual(Path('env').read_text(), 'REGION=west\nTOKEN=new=secret\n')
+                self.assertEqual(args[args.index('--pids-limit') + 1], '1024')
                 self.assertIn('dev.example.logs=notes', args)
                 self.assertIn('type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock', args)
                 return 'candidate'

@@ -5,10 +5,17 @@ Ship is a personal deployment tool for one operator running real services. It sh
 ## Design decisions
 
 - Start with the operator’s experience. Sketch the `ship.toml`, command, output and next step when something fails before choosing the implementation. Keep a simple website as easy to deploy as the first example in `README.md`.
+- When a command fails, show the underlying error and suggest the simplest safe next step. Suggest the provider console only when the operator cannot recover over SSH.
 - Minimize what the operator must understand and maintain over the server’s lifetime. Prefer facilities already on the host. Adding code to make an interrupted deploy safe can be worth it. Adding a service to operate or state to keep on a laptop needs a concrete reason.
 - Give apps building blocks they can combine. A web frontend, private API and database can share a server and communicate while each deploys on its own. Ship can schedule a command inside the database container. The app owns the backup procedure, retention and restores.
 - Keep independent decisions separate. A public HTTP app can use a command to signal readiness. A worker with no local data may still need exclusive deployment. Whether two versions can run together says nothing about whether old code can safely read data the new version wrote.
-- Only the owner’s projects use Ship. Keep one current interface and allow breaking changes when they simplify it. If a change affects a running installation, explain how to migrate safely. Never treat deployed data as disposable.
+- Only the owner’s projects use Ship. Keep one current interface and allow breaking changes when they simplify it. Never treat deployed data as disposable.
+
+## Documentation
+
+Describe Ship as it works today. When behavior changes, rewrite the relevant instructions in place and remove obsolete guidance. Leave version history, comparisons with past releases and changelogs out of the repository docs.
+
+If an existing server needs an upgrade step, briefly explain when it applies, what to do and any risk to access, uptime or data. Keep one current procedure. Remove steps once operators no longer need them.
 
 ## Where to start
 

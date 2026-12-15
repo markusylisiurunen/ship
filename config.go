@@ -28,6 +28,7 @@ type Config struct {
 	Stop         string            `toml:"stop" json:"-"`
 	StopSeconds  int64             `toml:"-"`
 	Memory       string            `toml:"memory"`
+	PIDs         int               `toml:"pids"`
 	CPUs         float64           `toml:"cpus"`
 	Jobs         []Job             `toml:"jobs"`
 	Port         int               `toml:"port"`
@@ -67,7 +68,7 @@ func localConfig() (*Config, error) {
 }
 
 func readConfig(r io.Reader) (*Config, error) {
-	c := Config{Port: 8080, Deploy: "overlap", Rollback: "manual", Stop: "10s", Jobs: []Job{}, Secrets: []string{}}
+	c := Config{Port: 8080, PIDs: 1024, Deploy: "overlap", Rollback: "manual", Stop: "10s", Jobs: []Job{}, Secrets: []string{}}
 	meta, err := toml.NewDecoder(r).Decode(&c)
 	if err != nil {
 		return nil, fmt.Errorf("ship.toml: %w", err)
@@ -149,6 +150,9 @@ func (c *Config) validate(meta toml.MetaData) error {
 	}
 	if meta.IsDefined("memory") && !memorySize.MatchString(c.Memory) {
 		return errors.New("memory must be a positive size such as 512m or 1g")
+	}
+	if c.PIDs < 1 {
+		return errors.New("pids must be a positive integer")
 	}
 	if meta.IsDefined("cpus") && (c.CPUs <= 0 || math.IsNaN(c.CPUs) || math.IsInf(c.CPUs, 0)) {
 		return errors.New("cpus must be a positive number")

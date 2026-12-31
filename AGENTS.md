@@ -34,6 +34,6 @@ Release only when asked, from a clean `main` after `./check` passes. Follow the 
 
 ## Agent setup
 
-`.agents/managed.json` identifies centrally managed skills, prompts, configuration, and the marked sections in this file. Change their sources in the agents repository rather than editing managed content directly. Follow each skill's activation rules. Use `github-workflow` for Git and GitHub work.
+Change shared Cowork definitions listed in `.agents/managed.json` in the `agents` repository.
 
 `.cowork/scripts/` is repo-owned. Keep lifecycle hooks safe for dirty, non-default worktrees and preserve Git state. Do not add recurring schedules unless requested.

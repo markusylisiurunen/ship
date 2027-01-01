@@ -2,5 +2,5 @@
 set -euo pipefail
 
 if [[ -f go.mod ]]; then
-    go list -mod=readonly -deps ./... >/dev/null
+    go list -mod=readonly -deps -test ./... >/dev/null
 fi
